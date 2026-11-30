@@ -1,3 +1,8 @@
+# FlowCI
+
+Для работы с Vikunja и BookStack из харнесса откройте [FlowCI MCP](lean-mcp/README.md). Там доступны правила, скиллы и запуск с Docker и без Docker.
+
+---
 # FlowCI Task Agent
 
 Локальный агент задач: Telegram, Vikunja и RouterAI в одном процессе Python 3.11+. Vikunja остаётся источником правды по задачам. Свой журнал — `data/flowci.db`.

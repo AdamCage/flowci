@@ -1,0 +1,18 @@
+{
+  "name": "flowci-lean-mcp",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "check": "node scripts/flowci-mcp.mjs check",
+    "sync": "node scripts/flowci-mcp.mjs sync",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "bookstack-mcp": "5.7.3"
+  }
+}
