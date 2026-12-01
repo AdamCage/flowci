@@ -89,6 +89,7 @@ input::placeholder { color: var(--muted); }
 
 .list-heading, .task-row { display: grid; grid-template-columns: minmax(0, 1fr) 9.5rem 9.5rem; align-items: center; gap: 1rem; }
 .list-heading { padding: .65rem 1rem; color: var(--muted); font-size: .82rem; font-weight: 650; }
+.list-heading > :not(:first-child), .status, .due { text-align: center; }
 .task-list, .knowledge-list { margin: 0; padding: 0; list-style: none; border-block: 1px solid var(--line); background: var(--surface); }
 .task-row { min-height: 4.1rem; padding: .75rem 1rem; }
 .task-row + .task-row, .knowledge-list li + li { border-top: 1px solid var(--line); }
@@ -98,7 +99,7 @@ input::placeholder { color: var(--muted); }
 .task-id, .due { color: var(--muted); font-variant-numeric: tabular-nums; font-size: .84rem; font-weight: 550; }
 .due-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .task-id { flex: 0 0 3.5ch; }
-.status { justify-self: start; border-radius: 1rem; color: #3a5146; background: #e5ede4; padding: .18rem .6rem; font-size: .8rem; font-weight: 650; }
+.status { justify-self: center; border-radius: 1rem; color: #3a5146; background: #e5ede4; padding: .18rem .6rem; font-size: .8rem; font-weight: 650; }
 .status.doing { color: #204a61; background: #dfeaf1; }
 .status.blocked { color: #762f23; background: #f4e3db; }
 .status.done { color: #24523b; background: #dbead8; }
@@ -129,9 +130,8 @@ input::placeholder { color: var(--muted); }
   .task-filter { grid-template-columns: minmax(0, 1fr) max-content; }
   .task-filter label:first-child { grid-column: 1 / -1; }
   .list-heading { display: none; }
-  .task-row { grid-template-columns: minmax(0, 1fr) auto; gap: .4rem .6rem; padding: .7rem .75rem; }
+  .task-row { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: .4rem .6rem; padding: .7rem .75rem; }
   .row-title { grid-column: 1 / -1; gap: .55rem; }
-  .due { justify-self: end; }
   .due-label { position: static; width: auto; height: auto; clip-path: none; }
   .edit-grid { grid-template-columns: minmax(0, 1fr); }
 }
