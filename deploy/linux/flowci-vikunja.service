@@ -1,0 +1,22 @@
+[Unit]
+Description=Vikunja for FlowCI
+After=network.target
+
+[Service]
+Type=exec
+User=flowci-vikunja
+Group=flowci-vikunja
+WorkingDirectory=/var/lib/flowci-vikunja
+ExecStart=/usr/local/bin/vikunja --config /etc/flowci-vikunja/config.yml web
+Restart=on-failure
+RestartSec=5s
+StateDirectory=flowci-vikunja
+StateDirectoryMode=0750
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+
+[Install]
+WantedBy=multi-user.target

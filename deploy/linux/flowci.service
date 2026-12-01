@@ -1,0 +1,25 @@
+[Unit]
+Description=FlowCI Task Agent
+Wants=network-online.target
+After=network-online.target flowci-vikunja.service
+AssertPathExists=/opt/flowci/.env
+
+[Service]
+Type=exec
+User=flowci
+Group=flowci
+WorkingDirectory=/opt/flowci
+Environment=PYTHONPATH=/opt/flowci/src PYTHONUNBUFFERED=1
+ExecStart=/opt/flowci/.venv/bin/python -m flowci
+Restart=on-failure
+RestartSec=5s
+StateDirectory=flowci
+StateDirectoryMode=0750
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+
+[Install]
+WantedBy=multi-user.target

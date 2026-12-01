@@ -1,0 +1,14 @@
+service:
+  interface: "127.0.0.1:3456"
+  publicurl: "http://127.0.0.1:3456"
+  rootpath: "/var/lib/flowci-vikunja"
+  enableregistration: false
+  timezone: "Europe/Moscow"
+  secret: "REPLACE_WITH_RANDOM_SECRET"
+database:
+  type: sqlite
+  path: "/var/lib/flowci-vikunja/vikunja.db"
+files:
+  basepath: "/var/lib/flowci-vikunja/files"
+mailer:
+  enabled: false
