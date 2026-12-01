@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import tomllib
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -79,7 +80,8 @@ def test_packages_import() -> None:
     import flowci.telegram
     import flowci.vikunja
 
-    assert flowci.__version__ == "0.1.0"
+    metadata = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    assert flowci.__version__ == metadata["project"]["version"]
     assert flowci.agent.MIN_CONFIDENCE == 0.67
     assert (ROOT / "src" / "flowci" / "__main__.py").is_file()
     assert datetime.now(timezone.utc).tzinfo is not None

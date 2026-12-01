@@ -4,10 +4,10 @@
 
 ## 1. Установите файлы FlowCI
 
-Из корня локальной ветки соберите архив коммита и передайте его на Linux-сервер. Замените `operator@linux-host` своим SSH-адресом.
+Передайте готовый архив релиза на Linux-сервер под именем `flowci-linux.tar.gz`. Если вы собираете архив из Git, выполните команды ниже из корня ветки выпуска. Замените `operator@linux-host` своим SSH-адресом.
 
 ```bash
-git archive --format=tar.gz -o flowci-linux.tar.gz HEAD
+git archive --format=tar.gz --prefix=flowci/ -o flowci-linux.tar.gz HEAD
 scp flowci-linux.tar.gz operator@linux-host:~/
 ```
 
@@ -17,7 +17,7 @@ scp flowci-linux.tar.gz operator@linux-host:~/
 getent passwd flowci >/dev/null || \
   sudo useradd --system --user-group --home-dir /var/lib/flowci --shell /usr/sbin/nologin flowci
 sudo install -d -m 0755 /opt/flowci
-sudo tar --no-same-owner -xzf ~/flowci-linux.tar.gz -C /opt/flowci
+sudo tar --no-same-owner --strip-components=1 -xzf ~/flowci-linux.tar.gz -C /opt/flowci
 sudo python3 -m venv /opt/flowci/.venv
 sudo /opt/flowci/.venv/bin/python -m pip install -r /opt/flowci/requirements.txt
 ```
