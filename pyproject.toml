@@ -13,3 +13,6 @@ asyncio_default_fixture_loop_scope = "function"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+flowci = ["webui.css", "fonts/*.woff2", "fonts/OFL-Manrope.txt"]

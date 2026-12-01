@@ -19,7 +19,7 @@ SendFunc = Callable[[str], Awaitable[object]]
 
 
 class ReminderScheduler:
-    def __init__(self, settings: Settings, store: Store, agent: TaskAgent, send: SendFunc) -> None:
+    def __init__(self, settings: Settings, store: Store, agent: TaskAgent, send: SendFunc | None) -> None:
         self._settings = settings
         self._store = store
         self._agent = agent
@@ -28,14 +28,15 @@ class ReminderScheduler:
         self._scheduler = AsyncIOScheduler(timezone=self._zone)
 
     def start(self) -> None:
+        if self._send is not None:
+            self._scheduler.add_job(
+                self._morning,
+                CronTrigger(hour=self._settings.flowci_morning_hour, minute=0, timezone=self._zone),
+                id="flowci-morning",
+                replace_existing=True,
+            )
         self._scheduler.add_job(
-            self._morning,
-            CronTrigger(hour=self._settings.flowci_morning_hour, minute=0, timezone=self._zone),
-            id="flowci-morning",
-            replace_existing=True,
-        )
-        self._scheduler.add_job(
-            self._dispatch_reminders,
+            self._dispatch_reminders if self._send is not None else self._resume_stale,
             IntervalTrigger(seconds=30),
             id="flowci-reminders",
             replace_existing=True,
@@ -48,6 +49,8 @@ class ReminderScheduler:
             self._scheduler.shutdown(wait=False)
 
     async def _morning(self) -> None:
+        if self._send is None:
+            return
         try:
             text = await self._agent.morning_digest()
             await self._send(text)
@@ -100,6 +103,8 @@ class ReminderScheduler:
                 self._store.release_outbox(int(item["id"]))
 
     async def _outcome(self, text: str) -> tuple[str, int | None]:
+        if self._send is None:
+            return "skip", None
         try:
             delivered = await self._send(text)
         except Exception:

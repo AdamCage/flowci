@@ -5,6 +5,7 @@ from __future__ import annotations
 import hmac
 import json
 import logging
+from collections.abc import Callable
 from datetime import datetime, timezone
 
 from aiohttp import web
@@ -53,18 +54,24 @@ def normalize_event(data: object) -> dict:
     }
 
 
-def create_app(agent: object, token: str) -> web.Application:
+def create_app(
+    agent: object, token: str, *, configure_ui: Callable[[web.Application], None] | None = None
+) -> web.Application:
     app = web.Application()
     app[_AGENT_KEY] = agent
     app[_TOKEN_KEY] = token
     app.router.add_get("/health", _health)
     app.router.add_post("/v1/events", _events)
+    if configure_ui is not None:
+        configure_ui(app)
     return app
 
 
-async def start_ingest(agent: object, settings: Settings) -> web.AppRunner:
+async def start_ingest(
+    agent: object, settings: Settings, *, configure_ui: Callable[[web.Application], None] | None = None
+) -> web.AppRunner:
     host = loopback_host(settings.flowci_ingest_host)
-    app = create_app(agent, settings.flowci_ingest_token)
+    app = create_app(agent, settings.flowci_ingest_token, configure_ui=configure_ui)
     runner = web.AppRunner(app, access_log=None)
     await runner.setup()
     await web.TCPSite(runner, host=host, port=settings.flowci_ingest_port).start()

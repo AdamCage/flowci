@@ -52,8 +52,6 @@ class BookStack:
                 "Для подключения BookStack заполните BOOKSTACK_URL, BOOKSTACK_TOKEN_ID, "
                 "BOOKSTACK_TOKEN_SECRET и BOOKSTACK_BOOK_ID."
             )
-        if not settings.tg_allowed_user_ids:
-            raise ValueError("Для доступа к BookStack укажите разрешённые Telegram ID в TG_ALLOWED_USER_IDS.")
         return cls(
             settings.bookstack_url, settings.bookstack_book_id,
             settings.bookstack_token_id, settings.bookstack_token_secret,

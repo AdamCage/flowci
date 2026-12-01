@@ -1,9 +1,11 @@
-"""Один процесс: бот, ingest и планировщик."""
+"""FlowCI Web, приём событий и опциональный Telegram-бот."""
 
 from __future__ import annotations
 
 import asyncio
 import logging
+import signal
+from contextlib import suppress
 
 from flowci.agent import TaskAgent
 from flowci.bookstack import BookStack
@@ -12,8 +14,8 @@ from flowci.ingest import start_ingest
 from flowci.llm import RouterAI
 from flowci.schedule import ReminderScheduler
 from flowci.store import Store
-from flowci.telegram import build_bot, build_dispatcher
 from flowci.vikunja import VikunjaClient
+from flowci.webui import FlowCIWeb
 
 
 def main() -> None:
@@ -28,11 +30,8 @@ async def _async_main() -> None:
     settings = load_settings()
     log = logging.getLogger("flowci")
     log.info("starting %s", settings.public_dict())
-    if not settings.tg_bot_token:
-        log.error("TG_BOT_TOKEN is not set")
-        raise SystemExit(1)
     try:
-        bookstack = BookStack.from_settings(settings)
+        bookstack = BookStack.from_settings(settings) if settings.flowci_web_password else None
     except ValueError as exc:
         log.warning("BookStack отключён. %s", exc)
         bookstack = None
@@ -40,10 +39,16 @@ async def _async_main() -> None:
     vikunja = VikunjaClient(settings)
     llm = RouterAI(settings)
     agent = TaskAgent(settings, store, vikunja, llm)
-    bot = build_bot(settings)
-    dispatcher = build_dispatcher(settings, store, agent, bookstack=bookstack)
+    bot = dispatcher = None
+    if settings.tg_bot_token:
+        from flowci.telegram import build_bot, build_dispatcher
+
+        bot = build_bot(settings)
+        dispatcher = build_dispatcher(settings, store, agent)
+    ui = FlowCIWeb(settings, vikunja, store, bookstack) if settings.flowci_web_password else None
 
     async def send(text: str) -> int | bool | None:
+        assert bot is not None
         chats = store.delivery_chats(settings.tg_allowed_user_ids)
         if not chats:
             log.info("delivery skipped: no owner")
@@ -56,13 +61,17 @@ async def _async_main() -> None:
             return message_id
         return True
 
-    agent.outbox_sender = send
-    scheduler = ReminderScheduler(settings, store, agent, send)
+    delivery = send if bot is not None else None
+    agent.outbox_sender = delivery
+    scheduler = ReminderScheduler(settings, store, agent, delivery)
     runner = None
-    scheduler.start()
     try:
-        runner = await start_ingest(agent, settings)
-        await dispatcher.start_polling(bot, allowed_updates=["message", "callback_query"])
+        runner = await start_ingest(agent, settings, configure_ui=ui.register if ui is not None else None)
+        scheduler.start()
+        if dispatcher is None:
+            await _wait_for_shutdown()
+        else:
+            await dispatcher.start_polling(bot, allowed_updates=["message", "callback_query"])
     finally:
         scheduler.shutdown()
         if runner is not None:
@@ -71,8 +80,21 @@ async def _async_main() -> None:
         await llm.aclose()
         if bookstack is not None:
             await bookstack.aclose()
-        await bot.session.close()
+        if bot is not None:
+            await bot.session.close()
         store.close()
+
+
+async def _wait_for_shutdown() -> None:
+    stopped = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    with suppress(NotImplementedError):
+        loop.add_signal_handler(signal.SIGTERM, stopped.set)
+    try:
+        await stopped.wait()
+    finally:
+        with suppress(NotImplementedError):
+            loop.remove_signal_handler(signal.SIGTERM)
 
 
 if __name__ == "__main__":

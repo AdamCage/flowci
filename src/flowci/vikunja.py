@@ -126,6 +126,17 @@ class VikunjaClient:
             tasks.append(self._parse_task(item))
         return tasks
 
+    async def get_project_task(self, task_id: int) -> Task | None:
+        project_id = await self._project_id()
+        try:
+            response = await self._request("GET", f"/tasks/{task_id}")
+        except VikunjaError as exc:
+            if exc.status in {403, 404}:
+                return None
+            raise
+        task = self._parse_task(response.json())
+        return task if task.project_id == project_id else None
+
     async def create_task(
         self,
         *,
@@ -205,6 +216,7 @@ class VikunjaClient:
         body_append: str | None = None,
         label_group: tuple[str, ...] | None = None,
         label_value: str | None = None,
+        expected_task: Task | None = None,
     ) -> Task:
         lock = await self._task_lock(int(task_id))
         async with lock:
@@ -223,6 +235,7 @@ class VikunjaClient:
                     body_append=body_append,
                     label_group=label_group,
                     label_value=label_value,
+                    expected_task=expected_task,
                     generation=generation,
                 )
             finally:
@@ -243,6 +256,7 @@ class VikunjaClient:
         body_append: str | None,
         label_group: tuple[str, ...] | None,
         label_value: str | None,
+        expected_task: Task | None,
         generation: int,
     ) -> Task:
         from flowci.formatting import apply_header
@@ -251,6 +265,8 @@ class VikunjaClient:
         raw = current.json()
         if not isinstance(raw, dict):
             raise VikunjaError(502, "task payload was not an object")
+        if expected_task is not None and self._parse_task(raw) != expected_task:
+            raise VikunjaError(409, "task changed before update")
         before = copy.deepcopy(raw)
         overlay: dict[str, object] = {}
         if title is not None:

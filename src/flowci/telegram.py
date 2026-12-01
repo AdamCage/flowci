@@ -7,11 +7,10 @@ import re
 from pathlib import Path
 
 from aiogram import Bot, Dispatcher, F
-from aiogram.filters import Command, CommandObject, CommandStart
-from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, LinkPreviewOptions, Message
+from aiogram.filters import CommandStart
+from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
 from flowci.agent import AgentResult, TaskAgent
-from flowci.bookstack import BookStack, BookStackError
 from flowci.config import Settings
 from flowci.store import Store
 
@@ -27,9 +26,7 @@ _TEXT_SUFFIXES = {".txt", ".md", ".csv", ".json"}
 _TEXT_LIMIT = 64 * 1024
 
 
-def build_dispatcher(
-    settings: Settings, store: Store, agent: TaskAgent, *, bookstack: BookStack | None = None
-) -> Dispatcher:
+def build_dispatcher(settings: Settings, store: Store, agent: TaskAgent) -> Dispatcher:
     dispatcher = Dispatcher()
 
     def allowed(user_id: int | None, chat: object | None) -> bool:
@@ -51,43 +48,7 @@ def build_dispatcher(
         if not store.bind_owner(user.id, settings.tg_allowed_user_ids):
             return
         store.bind_owner_chat(int(chat.id), user.id)
-        greeting = "FlowCI на связи. Пишите текстом, голосом или файлом."
-        if bookstack is not None:
-            greeting += " Для поиска в BookStack используйте /kb запрос."
-        await message.answer(greeting)
-
-    @dispatcher.message(Command("kb", "kb_page"))
-    async def on_knowledge(message: Message, command: CommandObject) -> None:
-        user = message.from_user
-        if user is None or not allowed(user.id, message.chat):
-            return
-        if bookstack is None:
-            await message.answer("BookStack не подключён.")
-            return
-
-        argument = (command.args or "").strip()
-        try:
-            if command.command == "kb":
-                if not argument:
-                    await message.answer("Введите поисковый запрос, например /kb инструкция по установке.")
-                    return
-                pages = await bookstack.search(argument)
-                text = "\n\n".join(f"{_clip(page.title, 200)}\n{page.url} · /kb_page {page.id}" for page in pages)
-                text = text or "В настроенной книге ничего не найдено."
-            else:
-                if re.fullmatch(r"[0-9]{1,10}", argument) is None or int(argument) == 0:
-                    await message.answer("Укажите числовой ID страницы, например /kb_page 123.")
-                    return
-                page = await bookstack.read_page(int(argument))
-                text = "Страница недоступна в настроенной книге."
-                if page is not None:
-                    excerpt = _clip(page.text, 2800)
-                    text = f"{_clip(page.title, 200)}\n{page.url}"
-                    if excerpt:
-                        text += f"\n\n{excerpt}"
-        except BookStackError as exc:
-            text = str(exc)
-        await message.answer(_clip(text), parse_mode=None, link_preview_options=LinkPreviewOptions(is_disabled=True))
+        await message.answer("FlowCI принимает поручения текстом, голосом и в файлах. Например, «Покажи задачи на сегодня».")
 
     @dispatcher.callback_query(F.data.startswith("confirm:"))
     async def on_confirm(query: CallbackQuery) -> None:
@@ -135,7 +96,7 @@ def build_dispatcher(
             transcript = await agent.transcribe(target)
         except Exception:
             log.warning("voice handling failed")
-            await message.answer("Не удалось распознать голос.")
+            await message.answer("Не удалось распознать голосовое сообщение. Отправьте его ещё раз или напишите поручение.")
             return
         text = f"Голосовое сообщение.\nФайл: {target}\nТранскрипт: {transcript}"
         try:

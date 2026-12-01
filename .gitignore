@@ -4,6 +4,7 @@
 data/
 tools/vikunja/
 .flowci/
+.impeccable/review/
 .cursor/plans/
 __pycache__/
 .venv/

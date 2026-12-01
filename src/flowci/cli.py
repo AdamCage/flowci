@@ -14,16 +14,19 @@ from flowci.vikunja import VikunjaClient
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Спросить Task Agent из консоли")
-    parser.add_argument("text", nargs="+", help="Текст поручения или вопроса")
+    parser = argparse.ArgumentParser(
+        description="Найти, создать или обновить задачу FlowCI из консоли.",
+        epilog='Пример: python -m flowci.cli "покажи задачи на сегодня"',
+    )
+    parser.add_argument("text", nargs="+", metavar="ТЕКСТ", help="Поручение или вопрос о задачах")
     parser.add_argument(
         "--confirm",
         action="store_true",
-        help="Подтвердить завершение или удаление",
+        help="Подтвердить завершение или удаление указанной задачи",
     )
-    parser.add_argument("--json", action="store_true", help="Напечатать машинный результат")
-    parser.add_argument("--source", default="cli")
-    parser.add_argument("--dedupe", default=None)
+    parser.add_argument("--json", action="store_true", help="Вывести результат в JSON")
+    parser.add_argument("--source", default="cli", help="Источник поручения, по умолчанию cli")
+    parser.add_argument("--dedupe", default=None, help="Ключ повторной отправки того же поручения")
     args = parser.parse_args(argv)
     try:
         result = asyncio.run(

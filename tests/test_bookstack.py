@@ -1,17 +1,11 @@
 from __future__ import annotations
 
-from dataclasses import replace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import patch
 
 import httpx
 import pytest
-from aiogram import Bot
-from aiogram.types import Update
 
-from flowci.bookstack import BookStack, BookStackError, BookStackPage
-from flowci.config import load_settings
-from flowci.store import Store
-from flowci.telegram import build_dispatcher
+from flowci.bookstack import BookStack, BookStackError
 
 
 @pytest.mark.asyncio
@@ -54,44 +48,3 @@ async def test_bookstack_uses_book_scope_and_reads_unrendered_page() -> None:
         assert "vendor error payload" not in str(error.value)
     finally:
         await bookstack.aclose()
-
-
-@pytest.mark.asyncio
-async def test_kb_command_only_reaches_bookstack_from_bound_private_chat(tmp_path) -> None:
-    store = Store(tmp_path / "flowci.db")
-    store.bind_owner_chat(42, 42)
-    bookstack = AsyncMock(spec=BookStack)
-    bookstack.search.return_value = []
-    bookstack.read_page.return_value = BookStackPage(80, "Настройка", "https://docs.example.org/link/80", "Первый шаг")
-    settings = replace(load_settings(), tg_allowed_user_ids=(42,))
-    bot = Bot(token="123:testing")
-    task_agent = AsyncMock()
-    dispatcher = build_dispatcher(settings, store, task_agent, bookstack=bookstack)
-
-    def message(user_id: int, chat_type: str, chat_id: int, text: str = "/kb настройка") -> Update:
-        return Update.model_validate({"update_id": 1, "message": {
-            "message_id": 1, "date": 1, "text": text,
-            "from": {"id": user_id, "is_bot": False, "first_name": "Test"},
-            "chat": {"id": chat_id, "type": chat_type},
-        }})
-
-    try:
-        with patch.object(bot.session, "make_request", new_callable=AsyncMock) as send:
-            await dispatcher.feed_update(bot, message(99, "private", 99))
-            await dispatcher.feed_update(bot, message(42, "group", -42))
-            bookstack.search.assert_not_awaited()
-            send.assert_not_awaited()
-            await dispatcher.feed_update(bot, message(42, "private", 42))
-            bookstack.search.assert_awaited_once_with("настройка")
-            send.assert_awaited_once()
-            response = send.await_args.args[1]
-            assert response.text == "В настроенной книге ничего не найдено."
-            assert response.link_preview_options.is_disabled
-            await dispatcher.feed_update(bot, message(42, "private", 42, "/kb_page 80"))
-            bookstack.read_page.assert_awaited_once_with(80)
-            response = send.await_args.args[1]
-            assert response.text == "Настройка\nhttps://docs.example.org/link/80\n\nПервый шаг"
-            task_agent.handle.assert_not_awaited()
-    finally:
-        await bot.session.close()
-        store.close()

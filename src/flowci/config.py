@@ -18,6 +18,7 @@ _SECRET_FIELDS = frozenset(
         "flowci_ingest_token",
         "bookstack_token_id",
         "bookstack_token_secret",
+        "flowci_web_password",
     }
 )
 
@@ -94,6 +95,7 @@ class Settings:
     bookstack_token_id: str = ""
     bookstack_token_secret: str = ""
     bookstack_book_id: int = 0
+    flowci_web_password: str = ""
 
     def __repr__(self) -> str:
         parts: list[str] = []
@@ -172,6 +174,7 @@ def load_settings() -> Settings:
         bookstack_token_id=_raw("BOOKSTACK_TOKEN_ID"),
         bookstack_token_secret=_raw("BOOKSTACK_TOKEN_SECRET"),
         bookstack_book_id=_int("BOOKSTACK_BOOK_ID", 0),
+        flowci_web_password=_raw("FLOWCI_WEB_PASSWORD"),
     )
 
 

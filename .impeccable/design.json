@@ -1,0 +1,543 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-01T13:15:27Z",
+  "title": "Design System: FlowCI",
+  "extensions": {
+    "colorMeta": {
+      "primary": {
+        "role": "primary",
+        "displayName": "Изумрудный",
+        "tonalRamp": [
+          "oklch(15% 0.1368 164.0)",
+          "oklch(26% 0.1368 164.0)",
+          "oklch(38% 0.1368 164.0)",
+          "oklch(49% 0.1368 164.0)",
+          "oklch(61% 0.1368 164.0)",
+          "oklch(72% 0.1368 164.0)",
+          "oklch(84% 0.1368 164.0)",
+          "oklch(95% 0.1368 164.0)"
+        ]
+      },
+      "primary-hover": {
+        "role": "primary",
+        "displayName": "Светлый изумрудный",
+        "tonalRamp": [
+          "oklch(15% 0.1277 169.8)",
+          "oklch(26% 0.1277 169.8)",
+          "oklch(38% 0.1277 169.8)",
+          "oklch(49% 0.1277 169.8)",
+          "oklch(61% 0.1277 169.8)",
+          "oklch(72% 0.1277 169.8)",
+          "oklch(84% 0.1277 169.8)",
+          "oklch(95% 0.1277 169.8)"
+        ]
+      },
+      "teal": {
+        "role": "secondary",
+        "displayName": "Зелёный контур",
+        "tonalRamp": [
+          "oklch(15% 0.0993 176.5)",
+          "oklch(26% 0.0993 176.5)",
+          "oklch(38% 0.0993 176.5)",
+          "oklch(49% 0.0993 176.5)",
+          "oklch(61% 0.0993 176.5)",
+          "oklch(72% 0.0993 176.5)",
+          "oklch(84% 0.0993 176.5)",
+          "oklch(95% 0.0993 176.5)"
+        ]
+      },
+      "deep-green": {
+        "role": "secondary",
+        "displayName": "Тёмно-зелёные ссылки",
+        "tonalRamp": [
+          "oklch(15% 0.0746 173.7)",
+          "oklch(26% 0.0746 173.7)",
+          "oklch(38% 0.0746 173.7)",
+          "oklch(49% 0.0746 173.7)",
+          "oklch(61% 0.0746 173.7)",
+          "oklch(72% 0.0746 173.7)",
+          "oklch(84% 0.0746 173.7)",
+          "oklch(95% 0.0746 173.7)"
+        ]
+      },
+      "mint": {
+        "role": "secondary",
+        "displayName": "Мятный акцент",
+        "tonalRamp": [
+          "oklch(15% 0.0910 171.5)",
+          "oklch(26% 0.0910 171.5)",
+          "oklch(38% 0.0910 171.5)",
+          "oklch(49% 0.0910 171.5)",
+          "oklch(61% 0.0910 171.5)",
+          "oklch(72% 0.0910 171.5)",
+          "oklch(84% 0.0910 171.5)",
+          "oklch(95% 0.0910 171.5)"
+        ]
+      },
+      "gold": {
+        "role": "tertiary",
+        "displayName": "Золотой контур",
+        "tonalRamp": [
+          "oklch(15% 0.1146 85.0)",
+          "oklch(26% 0.1146 85.0)",
+          "oklch(38% 0.1146 85.0)",
+          "oklch(49% 0.1146 85.0)",
+          "oklch(61% 0.1146 85.0)",
+          "oklch(72% 0.1146 85.0)",
+          "oklch(84% 0.1146 85.0)",
+          "oklch(95% 0.1146 85.0)"
+        ]
+      },
+      "paper": {
+        "role": "neutral",
+        "displayName": "Молочный фон",
+        "tonalRamp": [
+          "oklch(15% 0.0017 145.6)",
+          "oklch(26% 0.0017 145.6)",
+          "oklch(38% 0.0017 145.6)",
+          "oklch(49% 0.0017 145.6)",
+          "oklch(61% 0.0017 145.6)",
+          "oklch(72% 0.0017 145.6)",
+          "oklch(84% 0.0017 145.6)",
+          "oklch(95% 0.0017 145.6)"
+        ]
+      },
+      "surface": {
+        "role": "neutral",
+        "displayName": "Белая поверхность",
+        "tonalRamp": [
+          "oklch(15% 0.0000 0.0)",
+          "oklch(26% 0.0000 0.0)",
+          "oklch(38% 0.0000 0.0)",
+          "oklch(49% 0.0000 0.0)",
+          "oklch(61% 0.0000 0.0)",
+          "oklch(72% 0.0000 0.0)",
+          "oklch(84% 0.0000 0.0)",
+          "oklch(95% 0.0000 0.0)"
+        ]
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "Графитовый текст",
+        "tonalRamp": [
+          "oklch(15% 0.0078 211.1)",
+          "oklch(26% 0.0078 211.1)",
+          "oklch(38% 0.0078 211.1)",
+          "oklch(49% 0.0078 211.1)",
+          "oklch(61% 0.0078 211.1)",
+          "oklch(72% 0.0078 211.1)",
+          "oklch(84% 0.0078 211.1)",
+          "oklch(95% 0.0078 211.1)"
+        ]
+      },
+      "muted": {
+        "role": "neutral",
+        "displayName": "Приглушённый текст",
+        "tonalRamp": [
+          "oklch(15% 0.0236 168.5)",
+          "oklch(26% 0.0236 168.5)",
+          "oklch(38% 0.0236 168.5)",
+          "oklch(49% 0.0236 168.5)",
+          "oklch(61% 0.0236 168.5)",
+          "oklch(72% 0.0236 168.5)",
+          "oklch(84% 0.0236 168.5)",
+          "oklch(95% 0.0236 168.5)"
+        ]
+      },
+      "line": {
+        "role": "neutral",
+        "displayName": "Светлый разделитель",
+        "tonalRamp": [
+          "oklch(15% 0.0118 162.0)",
+          "oklch(26% 0.0118 162.0)",
+          "oklch(38% 0.0118 162.0)",
+          "oklch(49% 0.0118 162.0)",
+          "oklch(61% 0.0118 162.0)",
+          "oklch(72% 0.0118 162.0)",
+          "oklch(84% 0.0118 162.0)",
+          "oklch(95% 0.0118 162.0)"
+        ]
+      },
+      "field-stroke": {
+        "role": "neutral",
+        "displayName": "Контур поля",
+        "tonalRamp": [
+          "oklch(15% 0.0348 165.5)",
+          "oklch(26% 0.0348 165.5)",
+          "oklch(38% 0.0348 165.5)",
+          "oklch(49% 0.0348 165.5)",
+          "oklch(61% 0.0348 165.5)",
+          "oklch(72% 0.0348 165.5)",
+          "oklch(84% 0.0348 165.5)",
+          "oklch(95% 0.0348 165.5)"
+        ]
+      },
+      "rail": {
+        "role": "neutral",
+        "displayName": "Графитовая навигация",
+        "tonalRamp": [
+          "oklch(15% 0.0063 237.0)",
+          "oklch(26% 0.0063 237.0)",
+          "oklch(38% 0.0063 237.0)",
+          "oklch(49% 0.0063 237.0)",
+          "oklch(61% 0.0063 237.0)",
+          "oklch(72% 0.0063 237.0)",
+          "oklch(84% 0.0063 237.0)",
+          "oklch(95% 0.0063 237.0)"
+        ]
+      },
+      "rail-muted": {
+        "role": "neutral",
+        "displayName": "Подпись на графите",
+        "tonalRamp": [
+          "oklch(15% 0.0163 177.0)",
+          "oklch(26% 0.0163 177.0)",
+          "oklch(38% 0.0163 177.0)",
+          "oklch(49% 0.0163 177.0)",
+          "oklch(61% 0.0163 177.0)",
+          "oklch(72% 0.0163 177.0)",
+          "oklch(84% 0.0163 177.0)",
+          "oklch(95% 0.0163 177.0)"
+        ]
+      },
+      "rail-line": {
+        "role": "neutral",
+        "displayName": "Разделитель на графите",
+        "tonalRamp": [
+          "oklch(15% 0.0175 179.8)",
+          "oklch(26% 0.0175 179.8)",
+          "oklch(38% 0.0175 179.8)",
+          "oklch(49% 0.0175 179.8)",
+          "oklch(61% 0.0175 179.8)",
+          "oklch(72% 0.0175 179.8)",
+          "oklch(84% 0.0175 179.8)",
+          "oklch(95% 0.0175 179.8)"
+        ]
+      },
+      "rail-hover": {
+        "role": "neutral",
+        "displayName": "Наведение в навигации",
+        "tonalRamp": [
+          "oklch(15% 0.0103 196.4)",
+          "oklch(26% 0.0103 196.4)",
+          "oklch(38% 0.0103 196.4)",
+          "oklch(49% 0.0103 196.4)",
+          "oklch(61% 0.0103 196.4)",
+          "oklch(72% 0.0103 196.4)",
+          "oklch(84% 0.0103 196.4)",
+          "oklch(95% 0.0103 196.4)"
+        ]
+      },
+      "rail-current": {
+        "role": "neutral",
+        "displayName": "Текущий раздел",
+        "tonalRamp": [
+          "oklch(15% 0.0194 173.9)",
+          "oklch(26% 0.0194 173.9)",
+          "oklch(38% 0.0194 173.9)",
+          "oklch(49% 0.0194 173.9)",
+          "oklch(61% 0.0194 173.9)",
+          "oklch(72% 0.0194 173.9)",
+          "oklch(84% 0.0194 173.9)",
+          "oklch(95% 0.0194 173.9)"
+        ]
+      },
+      "secondary-hover": {
+        "role": "secondary",
+        "displayName": "Наведение вторичной кнопки",
+        "tonalRamp": [
+          "oklch(15% 0.0142 162.5)",
+          "oklch(26% 0.0142 162.5)",
+          "oklch(38% 0.0142 162.5)",
+          "oklch(49% 0.0142 162.5)",
+          "oklch(61% 0.0142 162.5)",
+          "oklch(72% 0.0142 162.5)",
+          "oklch(84% 0.0142 162.5)",
+          "oklch(95% 0.0142 162.5)"
+        ]
+      },
+      "row-hover": {
+        "role": "neutral",
+        "displayName": "Подсветка строки",
+        "tonalRamp": [
+          "oklch(15% 0.0100 155.1)",
+          "oklch(26% 0.0100 155.1)",
+          "oklch(38% 0.0100 155.1)",
+          "oklch(49% 0.0100 155.1)",
+          "oklch(61% 0.0100 155.1)",
+          "oklch(72% 0.0100 155.1)",
+          "oklch(84% 0.0100 155.1)",
+          "oklch(95% 0.0100 155.1)"
+        ]
+      },
+      "todo-ink": {
+        "role": "neutral",
+        "displayName": "Текст «Нужно сделать»",
+        "tonalRamp": [
+          "oklch(15% 0.0338 163.8)",
+          "oklch(26% 0.0338 163.8)",
+          "oklch(38% 0.0338 163.8)",
+          "oklch(49% 0.0338 163.8)",
+          "oklch(61% 0.0338 163.8)",
+          "oklch(72% 0.0338 163.8)",
+          "oklch(84% 0.0338 163.8)",
+          "oklch(95% 0.0338 163.8)"
+        ]
+      },
+      "todo-bg": {
+        "role": "neutral",
+        "displayName": "Фон «Нужно сделать»",
+        "tonalRamp": [
+          "oklch(15% 0.0147 142.2)",
+          "oklch(26% 0.0147 142.2)",
+          "oklch(38% 0.0147 142.2)",
+          "oklch(49% 0.0147 142.2)",
+          "oklch(61% 0.0147 142.2)",
+          "oklch(72% 0.0147 142.2)",
+          "oklch(84% 0.0147 142.2)",
+          "oklch(95% 0.0147 142.2)"
+        ]
+      },
+      "doing-ink": {
+        "role": "tertiary",
+        "displayName": "Текст «В работе»",
+        "tonalRamp": [
+          "oklch(15% 0.0608 235.3)",
+          "oklch(26% 0.0608 235.3)",
+          "oklch(38% 0.0608 235.3)",
+          "oklch(49% 0.0608 235.3)",
+          "oklch(61% 0.0608 235.3)",
+          "oklch(72% 0.0608 235.3)",
+          "oklch(84% 0.0608 235.3)",
+          "oklch(95% 0.0608 235.3)"
+        ]
+      },
+      "doing-bg": {
+        "role": "tertiary",
+        "displayName": "Фон «В работе»",
+        "tonalRamp": [
+          "oklch(15% 0.0151 235.4)",
+          "oklch(26% 0.0151 235.4)",
+          "oklch(38% 0.0151 235.4)",
+          "oklch(49% 0.0151 235.4)",
+          "oklch(61% 0.0151 235.4)",
+          "oklch(72% 0.0151 235.4)",
+          "oklch(84% 0.0151 235.4)",
+          "oklch(95% 0.0151 235.4)"
+        ]
+      },
+      "blocked-ink": {
+        "role": "tertiary",
+        "displayName": "Текст «Заблокировано»",
+        "tonalRamp": [
+          "oklch(15% 0.1027 31.6)",
+          "oklch(26% 0.1027 31.6)",
+          "oklch(38% 0.1027 31.6)",
+          "oklch(49% 0.1027 31.6)",
+          "oklch(61% 0.1027 31.6)",
+          "oklch(72% 0.1027 31.6)",
+          "oklch(84% 0.1027 31.6)",
+          "oklch(95% 0.1027 31.6)"
+        ]
+      },
+      "blocked-bg": {
+        "role": "tertiary",
+        "displayName": "Фон «Заблокировано»",
+        "tonalRamp": [
+          "oklch(15% 0.0216 47.0)",
+          "oklch(26% 0.0216 47.0)",
+          "oklch(38% 0.0216 47.0)",
+          "oklch(49% 0.0216 47.0)",
+          "oklch(61% 0.0216 47.0)",
+          "oklch(72% 0.0216 47.0)",
+          "oklch(84% 0.0216 47.0)",
+          "oklch(95% 0.0216 47.0)"
+        ]
+      },
+      "done-ink": {
+        "role": "secondary",
+        "displayName": "Текст «Завершено»",
+        "tonalRamp": [
+          "oklch(15% 0.0645 159.6)",
+          "oklch(26% 0.0645 159.6)",
+          "oklch(38% 0.0645 159.6)",
+          "oklch(49% 0.0645 159.6)",
+          "oklch(61% 0.0645 159.6)",
+          "oklch(72% 0.0645 159.6)",
+          "oklch(84% 0.0645 159.6)",
+          "oklch(95% 0.0645 159.6)"
+        ]
+      },
+      "done-bg": {
+        "role": "secondary",
+        "displayName": "Фон «Завершено»",
+        "tonalRamp": [
+          "oklch(15% 0.0289 140.5)",
+          "oklch(26% 0.0289 140.5)",
+          "oklch(38% 0.0289 140.5)",
+          "oklch(49% 0.0289 140.5)",
+          "oklch(61% 0.0289 140.5)",
+          "oklch(72% 0.0289 140.5)",
+          "oklch(84% 0.0289 140.5)",
+          "oklch(95% 0.0289 140.5)"
+        ]
+      },
+      "error-ink": {
+        "role": "tertiary",
+        "displayName": "Текст ошибки",
+        "tonalRamp": [
+          "oklch(15% 0.1417 25.6)",
+          "oklch(26% 0.1417 25.6)",
+          "oklch(38% 0.1417 25.6)",
+          "oklch(49% 0.1417 25.6)",
+          "oklch(61% 0.1417 25.6)",
+          "oklch(72% 0.1417 25.6)",
+          "oklch(84% 0.1417 25.6)",
+          "oklch(95% 0.1417 25.6)"
+        ]
+      },
+      "error-bg": {
+        "role": "tertiary",
+        "displayName": "Фон ошибки",
+        "tonalRamp": [
+          "oklch(15% 0.0235 27.3)",
+          "oklch(26% 0.0235 27.3)",
+          "oklch(38% 0.0235 27.3)",
+          "oklch(49% 0.0235 27.3)",
+          "oklch(61% 0.0235 27.3)",
+          "oklch(72% 0.0235 27.3)",
+          "oklch(84% 0.0235 27.3)",
+          "oklch(95% 0.0235 27.3)"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "body": {
+        "displayName": "Основной текст",
+        "purpose": "Описание задач, текст страниц и значения полей."
+      },
+      "page-title": {
+        "displayName": "Заголовок страницы",
+        "purpose": "Заголовок списка, карточки задачи или страницы базы знаний."
+      },
+      "section-title": {
+        "displayName": "Заголовок подраздела",
+        "purpose": "Раздел внутри рабочей области."
+      },
+      "label": {
+        "displayName": "Подпись поля",
+        "purpose": "Название поля над нативным элементом ввода."
+      },
+      "button": {
+        "displayName": "Действие",
+        "purpose": "Подпись основной или вторичной кнопки."
+      },
+      "nav-label": {
+        "displayName": "Раздел навигации",
+        "purpose": "Название раздела на широком экране."
+      },
+      "status": {
+        "displayName": "Статус задачи",
+        "purpose": "Короткое текстовое название состояния в метке."
+      },
+      "task-meta": {
+        "displayName": "Метаданные задачи",
+        "purpose": "Идентификаторы и даты с табличными цифрами."
+      }
+    },
+    "breakpoints": [
+      {
+        "name": "navigation-inline",
+        "value": "48rem"
+      },
+      {
+        "name": "compact-rows",
+        "value": "35rem"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Основная кнопка",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Выполняет основное действие в форме.",
+      "html": "<button type=\"button\" class=\"ds-button-primary\">Сохранить</button>",
+      "css": ".ds-button-primary { display: inline-flex; align-items: center; justify-content: center; min-height: 2.75rem;\n    padding: .6rem .95rem; border: 1px solid transparent; border-radius: var(--control-radius, 6px);\n    background: var(--primary, #00a676); color: var(--rail, #0e1113); font: 700 .94rem/1.55 Manrope, system-ui, sans-serif;\n    text-align: center; cursor: pointer; }\n.ds-button-primary:hover, .ds-button-primary:active { background: var(--primary-hover, #38bf99); }\n.ds-button-primary:disabled { opacity: .6; cursor: default; }\n.ds-button-primary:focus-visible { outline: 3px solid var(--teal, #007f6b); outline-offset: 3px; }"
+    },
+    {
+      "name": "Вторичная кнопка",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Выделяет дополнительное действие из формы.",
+      "html": "<button type=\"button\" class=\"ds-button-secondary\">Завершить задачу</button>",
+      "css": ".ds-button-secondary { display: inline-flex; align-items: center; justify-content: center; min-height: 2.75rem;\n    padding: .6rem .95rem; border: 1px solid var(--field-stroke, #718b7f); border-radius: var(--control-radius, 6px);\n    background: var(--surface, #ffffff); color: var(--deep-green, #005242); font: 700 .94rem/1.55 Manrope, system-ui, sans-serif;\n    text-align: center; cursor: pointer; }\n.ds-button-secondary:hover, .ds-button-secondary:active { background: #e0ebe5; }\n.ds-button-secondary:disabled { opacity: .6; cursor: default; }\n.ds-button-secondary:focus-visible { outline: 3px solid var(--teal, #007f6b); outline-offset: 3px; }"
+    },
+    {
+      "name": "Поле поиска",
+      "kind": "input",
+      "refersTo": "field",
+      "description": "Видимая подпись и нативное поле поиска.",
+      "html": "<label class=\"ds-field-label\">Поиск по названию\n  <input class=\"ds-field\" type=\"search\" placeholder=\"Например, отчёт\">\n</label>",
+      "css": ".ds-field-label { display: grid; gap: .35rem; min-width: 0; font: 650 .91rem/1.55 Manrope, system-ui, sans-serif; color: var(--ink, #151a1b); }\n.ds-field { width: 100%; min-width: 0; min-height: 2.75rem; box-sizing: border-box;\n    background: var(--surface, #ffffff); color: var(--ink, #151a1b); caret-color: var(--teal, #007f6b);\n    border: 1px solid var(--field-stroke, #718b7f); border-radius: var(--control-radius, 6px);\n    padding: .5rem .7rem; font: 400 1rem/1.55 Manrope, system-ui, sans-serif; }\n.ds-field::placeholder { color: var(--muted, #50615a); }\n.ds-field:focus-visible { outline: 3px solid var(--teal, #007f6b); outline-offset: 3px; }"
+    },
+    {
+      "name": "Навигация",
+      "kind": "nav",
+      "refersTo": "nav-current",
+      "description": "Название и источник раздела с обозначением текущей страницы.",
+      "html": "<nav class=\"ds-nav\" aria-label=\"Разделы FlowCI\">\n  <a class=\"ds-nav-link\" href=\"#ds-tasks\" aria-current=\"page\">Задачи<small>Vikunja</small></a>\n  <a class=\"ds-nav-link\" href=\"#ds-knowledge\">База знаний<small>BookStack</small></a>\n</nav>",
+      "css": ".ds-nav { display: grid; gap: .35rem; padding: 1rem 1.15rem; background: var(--rail, #0e1113); }\n.ds-nav-link { display: grid; gap: .1rem; padding: .7rem .8rem; border: 1px solid transparent;\n    border-radius: var(--control-radius, 6px); color: var(--paper, #f6f7f6);\n    font: 650 .99rem/1.55 Manrope, system-ui, sans-serif; text-decoration: none; }\n.ds-nav-link:hover { background: #151c1c; }\n.ds-nav-link[aria-current] { border-color: var(--rail-line, #394643); background: #1c2925; }\n.ds-nav-link small { color: var(--rail-muted, #bac8c4); font-size: .79rem; font-weight: 500; }\n.ds-nav-link[aria-current] small { color: var(--mint, #88dcc1); }\n.ds-nav-link:focus-visible { outline: 3px solid var(--gold, #c8a14a); outline-offset: 3px; }\n@media (max-width: 48rem) {\n  .ds-nav { display: flex; flex-wrap: wrap; padding: .65rem 1rem; }\n  .ds-nav-link { box-sizing: border-box; min-height: 2.75rem; padding: .55rem .65rem; font-size: .91rem; }\n  .ds-nav-link small { display: none; }\n}"
+    },
+    {
+      "name": "Статусы задачи",
+      "kind": "chip",
+      "refersTo": "status-todo",
+      "description": "Текстовые метки четырёх состояний задачи.",
+      "html": "<div class=\"ds-status-samples\"><span class=\"ds-status\" data-state=\"todo\">Нужно сделать</span> <span class=\"ds-status\" data-state=\"doing\">В работе</span> <span class=\"ds-status\" data-state=\"blocked\">Заблокировано</span> <span class=\"ds-status\" data-state=\"done\">Завершено</span></div>",
+      "css": ".ds-status-samples { display: flex; flex-wrap: wrap; gap: .65rem; }\n.ds-status { border-radius: 1rem; padding: .18rem .6rem; font: 650 .8rem/1.55 Manrope, system-ui, sans-serif; }\n.ds-status[data-state=\"todo\"] { color: #3a5146; background: #e5ede4; }\n.ds-status[data-state=\"doing\"] { color: #204a61; background: #dfeaf1; }\n.ds-status[data-state=\"blocked\"] { color: #762f23; background: #f4e3db; }\n.ds-status[data-state=\"done\"] { color: #24523b; background: #dbead8; }"
+    },
+    {
+      "name": "Строка списка задач",
+      "kind": "custom",
+      "refersTo": "task-row",
+      "description": "Название, статус и срок читаются в отдельных колонках.",
+      "html": "<ul class=\"ds-task-list\">\n  <li class=\"ds-task-row\">\n    <a class=\"ds-task-title\" href=\"#ds-task-24\"><span class=\"ds-task-id\">#24</span>Обновить инструкцию</a>\n    <span class=\"ds-task-status\">В работе</span>\n    <time class=\"ds-task-due\" datetime=\"2026-12-03T16:00\"><span class=\"ds-due-label\">Срок </span>03.12, 16:00</time>\n  </li>\n</ul>",
+      "css": ".ds-task-list { margin: 0; padding: 0; list-style: none; border-block: 1px solid var(--line, #d5ded9); background: var(--surface, #ffffff); }\n.ds-task-row { box-sizing: border-box; display: grid; grid-template-columns: minmax(0, 1fr) 9.5rem 9.5rem;\n    align-items: center; gap: 1rem; min-height: 4.1rem; padding: .75rem 1rem; font: 400 1rem/1.55 Manrope, system-ui, sans-serif; }\n.ds-task-row:hover { background: #e7eee9; }\n.ds-task-title { display: flex; align-items: baseline; gap: .8rem; color: var(--deep-green, #005242); font-weight: 650;\n    text-decoration: none; overflow-wrap: anywhere; }\n.ds-task-title:hover { text-decoration: underline; color: var(--teal, #007f6b); }\n.ds-task-id, .ds-task-due { color: var(--muted, #50615a); font-variant-numeric: tabular-nums; font-size: .84rem; font-weight: 550; }\n.ds-task-id { flex: 0 0 3.5ch; }\n.ds-task-status { justify-self: start; border-radius: 1rem; padding: .18rem .6rem; font-size: .8rem; font-weight: 650;\n    color: #204a61; background: #dfeaf1; }\n.ds-due-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }\n.ds-task-title:focus-visible { outline: 3px solid var(--teal, #007f6b); outline-offset: 3px; }\n@media (max-width: 35rem) {\n  .ds-task-row { grid-template-columns: minmax(0, 1fr) auto; gap: .4rem .6rem; padding: .7rem .75rem; }\n  .ds-task-title { grid-column: 1 / -1; gap: .55rem; }\n  .ds-task-due { justify-self: end; }\n  .ds-due-label { position: static; width: auto; height: auto; clip-path: none; }\n}"
+    },
+    {
+      "name": "Пустое состояние",
+      "kind": "card",
+      "refersTo": "empty-state",
+      "description": "Подсказывает следующее действие, если список пуст.",
+      "html": "<p class=\"ds-empty\">Задач с такими фильтрами нет. <a class=\"ds-empty-link\" href=\"#ds-reset\">Сбросить фильтры</a></p>",
+      "css": ".ds-empty { margin: 0; padding: 1rem; background: #e7eee9; color: var(--muted, #50615a);\n    border-radius: var(--panel-radius, 12px); font: 400 1rem/1.55 Manrope, system-ui, sans-serif; }\n.ds-empty-link { color: var(--deep-green, #005242); text-underline-offset: .18em; }\n.ds-empty-link:hover { color: var(--teal, #007f6b); }\n.ds-empty-link:focus-visible { outline: 3px solid var(--teal, #007f6b); outline-offset: 3px; }"
+    },
+    {
+      "name": "Уведомления формы",
+      "kind": "custom",
+      "refersTo": "notice-error",
+      "description": "Текстовое подтверждение или сообщение об ошибке рядом с формой.",
+      "html": "<p class=\"ds-notice ds-notice-success\" role=\"status\">Изменения сохранены.</p>\n<p class=\"ds-notice ds-notice-error\" role=\"alert\">Не удалось сохранить задачу. Попробуйте ещё раз.</p>",
+      "css": ".ds-notice { max-width: 65ch; margin: 0 0 1.25rem; padding: .7rem .9rem; border-radius: var(--control-radius, 6px);\n    font: 400 1rem/1.55 Manrope, system-ui, sans-serif; }\n.ds-notice-success { color: #24523b; background: #dbead8; }\n.ds-notice-error { color: #8c2222; background: #f5e0dd; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "Рабочая область FlowCI",
+    "overview": "Графитовая навигация обрамляет светлую рабочую область. Названия задач, сроки и результаты поиска выровнены по общим направляющим. Тонкие горизонтальные линии делят списки на строки, а изумрудный выделяет основное действие.\n\nПалитра, сетка и линии опираются на продуктовый слой брендбука ChatCI 2.0. «Грани ИИ» задают характер светлых форм и перехода от графита к бумаге. «Идея на миллион» задаёт ритм навигации и списков материалов, а также подход к локальной загрузке Manrope.",
+    "keyCharacteristics": [
+      "Светлая рабочая область и графитовая навигация.",
+      "Горизонтальные разделители в списках.",
+      "Нативные поля и текстовые подписи состояний."
+    ],
+    "dos": [
+      "Выравнивайте строки по общим колонкам и оставляйте разделители видимыми.",
+      "Проверяйте, что задача, статус, срок и результат читаются без цветовых подсказок.",
+      "Сохраняйте видимый фокус и подписи полей при узкой раскладке."
+    ],
+    "donts": [
+      "Исключайте логотипы мероприятий, афишную графику и декоративную нумерацию из рабочих экранов.",
+      "Избегайте градиентов, теней и сплошных цветных заливок в списках."
+    ]
+  }
+}

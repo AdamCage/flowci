@@ -193,6 +193,12 @@ class Store:
             )
             self._conn.commit()
 
+    def claim_meta(self, key: str) -> bool:
+        with self._lock:
+            result = self._conn.execute("INSERT OR IGNORE INTO meta(key, value) VALUES (?, '')", (key,))
+            self._conn.commit()
+            return result.rowcount == 1
+
     def bind_owner(self, user_id: int, allowed: tuple[int, ...]) -> bool:
         if allowed:
             return user_id in allowed

@@ -18,6 +18,7 @@ def test_config_repr_hides_secrets(tmp_path, monkeypatch) -> None:
                 "TG_BOT_TOKEN=planted-tg-token",
                 "VIKUNJA_TOKEN=planted-vikunja-token",
                 "FLOWCI_INGEST_TOKEN=planted-ingest-token",
+                "FLOWCI_WEB_PASSWORD=planted-web-password",
                 "BOOKSTACK_TOKEN_ID=planted-bookstack-id",
                 "BOOKSTACK_TOKEN_SECRET=planted-bookstack-secret",
                 "VIKUNJA_URL=http://127.0.0.1:3456",
@@ -38,6 +39,7 @@ def test_config_repr_hides_secrets(tmp_path, monkeypatch) -> None:
         "VIKUNJA_TOKEN",
         "VIKUNJA_PROJECT_ID",
         "FLOWCI_INGEST_TOKEN",
+        "FLOWCI_WEB_PASSWORD",
         "FLOWCI_INGEST_HOST",
         "FLOWCI_INGEST_PORT",
         "FLOWCI_TIMEZONE",
@@ -55,6 +57,7 @@ def test_config_repr_hides_secrets(tmp_path, monkeypatch) -> None:
         "planted-tg-token",
         "planted-vikunja-token",
         "planted-ingest-token",
+        "planted-web-password",
         "planted-bookstack-id",
         "planted-bookstack-secret",
     ):

@@ -1,6 +1,6 @@
 # Развёртывание FlowCI на Linux
 
-Нужны Linux с systemd, Python 3.11+ с модулем `venv`, `curl` и доступ к API Telegram и RouterAI. Ниже приведены команды для новой установки на одном сервере. FlowCI и локальная Vikunja запускаются отдельными службами от непривилегированных пользователей. SQLite и вложения хранятся в `/var/lib`.
+Нужны Linux с systemd, Python 3.11+ с модулем `venv` и `curl`. Ниже приведены команды для новой установки на одном сервере. FlowCI и локальная Vikunja запускаются отдельными службами от непривилегированных пользователей. SQLite и вложения хранятся в `/var/lib`. Для обработки поручений на естественном языке нужен доступ к RouterAI, для Telegram-бота — к Telegram API.
 
 ## 1. Установите файлы FlowCI
 
@@ -85,9 +85,10 @@ sudoedit /opt/flowci/.env
 | `FLOWCI_DATA_DIR` | `/var/lib/flowci`. Systemd создаёт каталог для `flowci.db` и артефактов. |
 | `VIKUNJA_URL` | `http://127.0.0.1:3456` для локальной службы или URL существующего экземпляра без `/api/v1`. |
 | `VIKUNJA_TOKEN` | API-токен из предыдущего шага. |
-| `ROUTERAI_API_KEY` | Ключ RouterAI. |
-| `TG_BOT_TOKEN` | Токен Telegram-бота. При переносе остановите прежний процесс с этим токеном перед запуском службы. |
-| `TG_ALLOWED_USER_IDS` | Числовой ID владельца бота. При пустом значении владельцем становится первый пользователь, отправивший `/start` в личном чате. |
+| `ROUTERAI_API_KEY` | Ключ RouterAI для поручений на естественном языке. |
+| `FLOWCI_WEB_PASSWORD` | Отдельный пароль веб-интерфейса. Имя пользователя `flowci`. Пароль можно сгенерировать через `openssl rand -hex 32`. |
+| `TG_BOT_TOKEN` | Оставьте пустым для запуска без Telegram. При переносе бота остановите прежний процесс с тем же токеном перед запуском службы. |
+| `TG_ALLOWED_USER_IDS` | Заполняется при использовании Telegram. При пустом значении владельцем становится первый пользователь, отправивший `/start` в личном чате. |
 | `FLOWCI_INGEST_TOKEN` | Случайный токен для событий Cursor. Его можно сгенерировать через `openssl rand -hex 32`. |
 
 ```bash
@@ -105,12 +106,18 @@ curl --fail --silent --show-error http://127.0.0.1:8787/health
 sudo journalctl -u flowci.service -n 50 --no-pager
 ```
 
-`/health` проверяет локальный HTTP-приёмник. Чтобы проверить Telegram, RouterAI и Vikunja вместе, отправьте боту `/start` и попросите показать задачи на сегодня.
+`/health` проверяет локальный HTTP-приёмник. Для доступа к интерфейсу с рабочей машины откройте туннель к тому же порту:
 
-Для Cursor на другой машине оставьте открытым SSH-туннель `ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:8787:127.0.0.1:8787 operator@linux-host`. Задайте локальному хуку те же `FLOWCI_INGEST_PORT` и `FLOWCI_INGEST_TOKEN`, что у службы. Хук отправит события на локальную сторону туннеля.
+```bash
+ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:8787:127.0.0.1:8787 operator@linux-host
+```
+
+Перейдите по адресу [http://127.0.0.1:8787/](http://127.0.0.1:8787/) и войдите как `flowci` с паролем `FLOWCI_WEB_PASSWORD`. Откройте «Задачи», чтобы проверить подключение к Vikunja.
+
+Для Cursor на другой машине можно использовать тот же SSH-туннель. Задайте локальному хуку те же `FLOWCI_INGEST_PORT` и `FLOWCI_INGEST_TOKEN`, что у службы. Хук отправит события на локальную сторону туннеля.
 
 Перед обновлением остановите FlowCI и локальную Vikunja и сделайте резервную копию `/var/lib/flowci`, `/opt/flowci/.env`, а для локальной Vikunja также `/var/lib/flowci-vikunja` и `/etc/flowci-vikunja/config.yml`. Каталоги и конфигурация содержат рабочие данные и секреты.
 
 ## BookStack
 
-Установите BookStack отдельно по [инструкции проекта](https://www.bookstackapp.com/docs/admin/installation/). В `/opt/flowci/.env` задайте [настройки доступа к одной книге](../../README.md#bookstack). После изменения конфигурации перезапустите `flowci.service` и проверьте `/kb` и `/kb_page` в разрешённом личном чате.
+Установите BookStack отдельно по [инструкции проекта](https://www.bookstackapp.com/docs/admin/installation/). В `/opt/flowci/.env` задайте [настройки доступа к одной книге](../../README.md#bookstack). Перезапустите `flowci.service`, откройте «Базу знаний», найдите известную страницу и проверьте чтение.
