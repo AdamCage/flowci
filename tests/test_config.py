@@ -18,6 +18,8 @@ def test_config_repr_hides_secrets(tmp_path, monkeypatch) -> None:
                 "TG_BOT_TOKEN=planted-tg-token",
                 "VIKUNJA_TOKEN=planted-vikunja-token",
                 "FLOWCI_INGEST_TOKEN=planted-ingest-token",
+                "BOOKSTACK_TOKEN_ID=planted-bookstack-id",
+                "BOOKSTACK_TOKEN_SECRET=planted-bookstack-secret",
                 "VIKUNJA_URL=http://127.0.0.1:3456",
                 "FLOWCI_DATA_DIR=data",
             ]
@@ -41,6 +43,8 @@ def test_config_repr_hides_secrets(tmp_path, monkeypatch) -> None:
         "FLOWCI_TIMEZONE",
         "FLOWCI_MORNING_HOUR",
         "FLOWCI_DATA_DIR",
+        "BOOKSTACK_TOKEN_ID",
+        "BOOKSTACK_TOKEN_SECRET",
     ):
         monkeypatch.delenv(name, raising=False)
     settings = load_settings()
@@ -51,6 +55,8 @@ def test_config_repr_hides_secrets(tmp_path, monkeypatch) -> None:
         "planted-tg-token",
         "planted-vikunja-token",
         "planted-ingest-token",
+        "planted-bookstack-id",
+        "planted-bookstack-secret",
     ):
         assert secret not in blob
     assert settings.routerai_base_url == "https://router.example/v1"

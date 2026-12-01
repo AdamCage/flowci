@@ -110,3 +110,7 @@ sudo journalctl -u flowci.service -n 50 --no-pager
 Для Cursor на другой машине оставьте открытым SSH-туннель `ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:8787:127.0.0.1:8787 operator@linux-host`. Задайте локальному хуку те же `FLOWCI_INGEST_PORT` и `FLOWCI_INGEST_TOKEN`, что у службы. Хук отправит события на локальную сторону туннеля.
 
 Перед обновлением остановите FlowCI и локальную Vikunja и сделайте резервную копию `/var/lib/flowci`, `/opt/flowci/.env`, а для локальной Vikunja также `/var/lib/flowci-vikunja` и `/etc/flowci-vikunja/config.yml`. Каталоги и конфигурация содержат рабочие данные и секреты.
+
+## BookStack
+
+Установите BookStack отдельно по [инструкции проекта](https://www.bookstackapp.com/docs/admin/installation/). В `/opt/flowci/.env` задайте [настройки доступа к одной книге](../../README.md#bookstack). После изменения конфигурации перезапустите `flowci.service` и проверьте `/kb` и `/kb_page` в разрешённом личном чате.

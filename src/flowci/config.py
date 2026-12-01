@@ -16,6 +16,8 @@ _SECRET_FIELDS = frozenset(
         "tg_bot_token",
         "vikunja_token",
         "flowci_ingest_token",
+        "bookstack_token_id",
+        "bookstack_token_secret",
     }
 )
 
@@ -88,6 +90,10 @@ class Settings:
     flowci_morning_hour: int
     flowci_data_dir: Path
     repo_root: Path
+    bookstack_url: str = ""
+    bookstack_token_id: str = ""
+    bookstack_token_secret: str = ""
+    bookstack_book_id: int = 0
 
     def __repr__(self) -> str:
         parts: list[str] = []
@@ -162,6 +168,10 @@ def load_settings() -> Settings:
         flowci_morning_hour=morning,
         flowci_data_dir=data_dir,
         repo_root=root,
+        bookstack_url=_raw("BOOKSTACK_URL"),
+        bookstack_token_id=_raw("BOOKSTACK_TOKEN_ID"),
+        bookstack_token_secret=_raw("BOOKSTACK_TOKEN_SECRET"),
+        bookstack_book_id=_int("BOOKSTACK_BOOK_ID", 0),
     )
 
 

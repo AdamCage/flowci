@@ -6,6 +6,7 @@ import asyncio
 import logging
 
 from flowci.agent import TaskAgent
+from flowci.bookstack import BookStack
 from flowci.config import load_settings
 from flowci.ingest import start_ingest
 from flowci.llm import RouterAI
@@ -30,12 +31,17 @@ async def _async_main() -> None:
     if not settings.tg_bot_token:
         log.error("TG_BOT_TOKEN is not set")
         raise SystemExit(1)
+    try:
+        bookstack = BookStack.from_settings(settings)
+    except ValueError as exc:
+        log.warning("BookStack отключён. %s", exc)
+        bookstack = None
     store = Store(settings.db_path)
     vikunja = VikunjaClient(settings)
     llm = RouterAI(settings)
     agent = TaskAgent(settings, store, vikunja, llm)
     bot = build_bot(settings)
-    dispatcher = build_dispatcher(settings, store, agent)
+    dispatcher = build_dispatcher(settings, store, agent, bookstack=bookstack)
 
     async def send(text: str) -> int | bool | None:
         chats = store.delivery_chats(settings.tg_allowed_user_ids)
@@ -63,6 +69,8 @@ async def _async_main() -> None:
             await runner.cleanup()
         await vikunja.aclose()
         await llm.aclose()
+        if bookstack is not None:
+            await bookstack.aclose()
         await bot.session.close()
         store.close()
 
