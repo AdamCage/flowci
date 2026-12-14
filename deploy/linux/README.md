@@ -1,6 +1,6 @@
 # Развёртывание FlowCI на Linux
 
-Нужны Linux с systemd, Python 3.11+ с модулем `venv` и `curl`. Ниже приведены команды для новой установки на одном сервере. FlowCI и локальная Vikunja запускаются отдельными службами от непривилегированных пользователей. SQLite и вложения хранятся в `/var/lib`. Для обработки поручений на естественном языке нужен доступ к RouterAI, для Telegram-бота — к Telegram API.
+Нужны Linux с systemd, Python 3.11+ с модулем `venv` и `curl`. Ниже приведены команды для новой установки на одном сервере. Для встроенного режима достаточно службы FlowCI. При необходимости можно подключить отдельную службу Vikunja. SQLite и вложения хранятся в `/var/lib`. Для обработки поручений на естественном языке нужен доступ к RouterAI, для Telegram-бота — к Telegram API.
 
 ## 1. Установите файлы FlowCI
 
@@ -23,6 +23,8 @@ sudo /opt/flowci/.venv/bin/python -m pip install -r /opt/flowci/requirements.txt
 ```
 
 ## 2. Подготовьте Vikunja
+
+При использовании встроенного хранилища пропустите этот раздел и переходите к шагу 3.
 
 Если у вас уже есть Vikunja с API v1, используйте её URL, перейдите к подразделу «Проект и API-токен» и пропустите команды для `flowci-vikunja.service`.
 
@@ -83,6 +85,7 @@ sudoedit /opt/flowci/.env
 | Переменная | Значение |
 | --- | --- |
 | `FLOWCI_DATA_DIR` | `/var/lib/flowci`. Systemd создаёт каталог для `flowci.db` и артефактов. |
+| `FLOWCI_TASK_BACKEND` | `sqlite` для автономной работы или `vikunja` для внешней службы. |
 | `VIKUNJA_URL` | `http://127.0.0.1:3456` для локальной службы или URL существующего экземпляра без `/api/v1`. |
 | `VIKUNJA_TOKEN` | API-токен из предыдущего шага. |
 | `ROUTERAI_API_KEY` | Ключ RouterAI для поручений на естественном языке. |
@@ -112,12 +115,14 @@ sudo journalctl -u flowci.service -n 50 --no-pager
 ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:8787:127.0.0.1:8787 operator@linux-host
 ```
 
-Перейдите по адресу [http://127.0.0.1:8787/](http://127.0.0.1:8787/) и войдите как `flowci` с паролем `FLOWCI_WEB_PASSWORD`. Откройте «Задачи», чтобы проверить подключение к Vikunja.
+Перейдите по адресу [http://127.0.0.1:8787/](http://127.0.0.1:8787/) и войдите как `flowci` с паролем `FLOWCI_WEB_PASSWORD`. Создайте тестовую задачу и обновите список, чтобы проверить хранилище.
 
 Для Cursor на другой машине можно использовать тот же SSH-туннель. Задайте локальному хуку те же `FLOWCI_INGEST_PORT` и `FLOWCI_INGEST_TOKEN`, что у службы. Хук отправит события на локальную сторону туннеля.
 
-Перед обновлением остановите FlowCI и локальную Vikunja и сделайте резервную копию `/var/lib/flowci`, `/opt/flowci/.env`, а для локальной Vikunja также `/var/lib/flowci-vikunja` и `/etc/flowci-vikunja/config.yml`. Каталоги и конфигурация содержат рабочие данные и секреты.
+Перед обновлением остановите FlowCI и локальную Vikunja (если используется) и сделайте резервную копию `/var/lib/flowci`, `/opt/flowci/.env`, а для локальной Vikunja также `/var/lib/flowci-vikunja` и `/etc/flowci-vikunja/config.yml`. Каталоги и конфигурация содержат рабочие данные и секреты.
 
-## BookStack
+## BookStack (необязательно)
 
-Установите BookStack отдельно по [инструкции проекта](https://www.bookstackapp.com/docs/admin/installation/). В `/opt/flowci/.env` задайте [настройки доступа к одной книге](../../README.md#bookstack). Перезапустите `flowci.service`, откройте «Базу знаний», найдите известную страницу и проверьте чтение.
+Встроенная база знаний работает в SQLite. Следующие шаги нужны только для поиска по внешней книге.
+
+Установите BookStack отдельно по [инструкции проекта](https://www.bookstackapp.com/docs/admin/installation/). В `/opt/flowci/.env` задайте [настройки доступа к одной книге](../../README.md#bookstack-необязательно). Перезапустите `flowci.service`, откройте «Базу знаний», найдите известную страницу и проверьте чтение.

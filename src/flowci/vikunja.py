@@ -4,17 +4,16 @@ from __future__ import annotations
 
 import asyncio
 import copy
-import re
 import sqlite3
 import time
 import uuid
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
 import httpx
 
 from flowci.config import Settings
+from flowci.tasks import Comment, Task, TaskError, marker_matches
 
 PROJECT_TITLE = "FlowCI"
 _ZERO = "0001-01-01T00:00:00Z"
@@ -30,32 +29,10 @@ LABEL_COLORS = {
 }
 
 
-class VikunjaError(RuntimeError):
+class VikunjaError(TaskError):
     def __init__(self, status: int, message: str) -> None:
-        super().__init__(f"Vikunja HTTP {status}")
-        self.status = status
-        self.safe_message = message
-
-
-@dataclass
-class Task:
-    id: int
-    title: str
-    description: str = ""
-    due_date: str | None = None
-    labels: list[str] = field(default_factory=list)
-    priority: int = 0
-    done: bool = False
-    assignees: list[str] = field(default_factory=list)
-    project_id: int = 0
-
-
-@dataclass
-class Comment:
-    id: int
-    task_id: int
-    text: str
-    created: str = ""
+        super().__init__(status, message)
+        self.args = (f"Vikunja HTTP {status}",)
 
 
 def to_rfc3339(value: str) -> str:
@@ -67,14 +44,6 @@ def to_rfc3339(value: str) -> str:
     if len(text) >= 10 and text[4] == "-" and text[7] == "-":
         return text[:10] + "T00:00:00Z"
     return text
-
-
-def marker_matches(description: str, marker: str) -> bool:
-    """Маркер совпадает целиком: flowci-event:…-1 не является префиксом …-10."""
-    if not description or not marker:
-        return False
-    pattern = re.compile(rf"(?<![\w:]){re.escape(marker)}(?![\w-])")
-    return pattern.search(description) is not None
 
 
 def normalize_due(value: object) -> str | None:

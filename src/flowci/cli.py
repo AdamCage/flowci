@@ -10,7 +10,7 @@ from flowci.agent import AgentResult, TaskAgent
 from flowci.config import load_settings
 from flowci.llm import RouterAI
 from flowci.store import Store
-from flowci.vikunja import VikunjaClient
+from flowci.task_backend import open_tasks
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -65,9 +65,9 @@ def _emit(result: AgentResult, *, as_json: bool) -> None:
 async def _run(text: str, *, confirm: bool, source: str, dedupe: str | None) -> AgentResult:
     settings = load_settings()
     store = Store(settings.db_path)
-    vikunja = VikunjaClient(settings)
+    tasks = open_tasks(settings, store)
     llm = RouterAI(settings)
-    agent = TaskAgent(settings, store, vikunja, llm)
+    agent = TaskAgent(settings, store, tasks, llm)
     try:
         return await agent.handle(
             text,
@@ -76,7 +76,7 @@ async def _run(text: str, *, confirm: bool, source: str, dedupe: str | None) -> 
             deduplication_key=dedupe,
         )
     finally:
-        await vikunja.aclose()
+        await tasks.aclose()
         await llm.aclose()
         store.close()
 

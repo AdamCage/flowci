@@ -1,4 +1,4 @@
-"""Решение модели и проверка перед записью в Vikunja."""
+"""Решение модели и проверка перед записью задачи."""
 
 from __future__ import annotations
 
@@ -40,7 +40,8 @@ from flowci.formatting import (
     to_utc_iso,
 )
 from flowci.store import Store
-from flowci.vikunja import Task, VikunjaError, marker_matches
+from flowci.tasks import Task, TaskError, marker_matches
+from flowci.vikunja import VikunjaError
 
 log = logging.getLogger("flowci.agent")
 
@@ -164,7 +165,7 @@ class AgentResult:
 class TaskAgent:
     settings: Settings
     store: Store
-    vikunja: object
+    tasks: object
     llm: LanguageModel
     clock: object | None = None
     outbox_sender: object | None = None
@@ -208,9 +209,9 @@ class TaskAgent:
                 user_id=user_id,
                 reply_to=reply_to,
             )
-        except VikunjaError as exc:
-            self._log.warning("vikunja http %s", exc.status)
-            result = AgentResult(action="ask", user_message=_vikunja_message(exc), ok=False)
+        except TaskError as exc:
+            self._log.warning("task operation failed (%s)", exc.status)
+            result = AgentResult(action="ask", user_message=_task_message(exc), ok=False)
         except RuntimeError:
             self._log.warning("model call failed")
             result = AgentResult(action="ask", user_message="Не удалось обратиться к модели.", ok=False)
@@ -254,7 +255,7 @@ class TaskAgent:
                 payload=pending.get("payload") or {},
                 user_message="",
             )
-            tasks = await self.vikunja.list_tasks()
+            tasks = await self.tasks.list_tasks()
             if decision.action != "change_status":
                 self.store.restore_pending(token)
                 return self._ask("Нечего подтверждать.")
@@ -269,9 +270,9 @@ class TaskAgent:
                 extra=None,
                 attachments=None,
             )
-        except VikunjaError as exc:
+        except TaskError as exc:
             self.store.restore_pending(token)
-            return AgentResult(action="ask", user_message=_vikunja_message(exc), ok=False)
+            return AgentResult(action="ask", user_message=_task_message(exc), ok=False)
         except Exception:
             self._log.warning("confirm failed")
             self.store.restore_pending(token)
@@ -292,7 +293,7 @@ class TaskAgent:
         return AgentResult(action="note", user_message="Отменил. Статус не менял.")
 
     async def morning_digest(self) -> str:
-        tasks = await self.vikunja.list_tasks()
+        tasks = await self.tasks.list_tasks()
         owner = await self._owner_name()
         now = self._now()
         visible = [task for task in tasks if personal_task(task, owner)]
@@ -445,7 +446,7 @@ class TaskAgent:
         user_id: int | None,
         deduplication_key: str | None,
     ) -> AgentResult:
-        tasks = await self.vikunja.list_tasks()
+        tasks = await self.tasks.list_tasks()
         decision = await self._decide(text, source, extra, tasks)
         decision = self._enforce(
             decision,
@@ -863,7 +864,7 @@ class TaskAgent:
 
     async def _marker_matches(self, key: str) -> list[Task]:
         marker = f"flowci-event:{key}"
-        tasks = await self.vikunja.list_tasks()
+        tasks = await self.tasks.list_tasks()
         return [task for task in tasks if marker_matches(task.description or "", marker)]
 
     async def _task_by_marker(self, key: str) -> Task | None:
@@ -996,7 +997,7 @@ class TaskAgent:
             attachments=attachments,
             event_key=str(dialog.get("event_id") or "") or None,
         )
-        tasks = await self.vikunja.list_tasks()
+        tasks = await self.tasks.list_tasks()
         return await self._apply(
             decision,
             tasks,
@@ -1101,12 +1102,12 @@ class TaskAgent:
         assignee_id: int | None = None
         if not _is_self(assignee):
             try:
-                assignee_id = await self.vikunja.find_user(assignee)
-            except VikunjaError as exc:
-                return AgentResult(action="ask", user_message=_vikunja_message(exc), ok=False)
+                assignee_id = await self.tasks.find_user(assignee)
+            except TaskError as exc:
+                return AgentResult(action="ask", user_message=_task_message(exc), ok=False)
             if assignee_id is None:
                 return self._ask(
-                    f"Пользователь «{assignee}» не найден в Vikunja. Кого назначить?",
+                    f"Пользователь «{assignee}» не найден. Кого назначить?",
                     slot="assignee",
                     operation="create",
                     payload=payload,
@@ -1162,7 +1163,7 @@ class TaskAgent:
         if not self._owns_claim(deduplication_key):
             return self._lost_claim("create")
         try:
-            task = await self.vikunja.create_task(
+            task = await self.tasks.create_task(
                 title=title,
                 description=description,
                 due_date=due_text,
@@ -1172,7 +1173,7 @@ class TaskAgent:
                 on_created=_journal,
                 event_marker=marker or None,
             )
-        except VikunjaError as exc:
+        except TaskError as exc:
             known = self.store.get_dedupe(deduplication_key) if deduplication_key else None
             if known and known[1]:
                 return AgentResult(
@@ -1184,7 +1185,7 @@ class TaskAgent:
                     created_task=True,
                     ok=False,
                 )
-            return AgentResult(action="ask", user_message=_vikunja_message(exc), ok=False)
+            return AgentResult(action="ask", user_message=_task_message(exc), ok=False)
         created_spec["labels_done"] = True
         self._activity(
             task_id=task.id,
@@ -1259,7 +1260,7 @@ class TaskAgent:
         if kwargs:
             if not self._owns_claim(deduplication_key):
                 return self._lost_claim("append", resolved.id)
-            saved = await self.vikunja.update_task(resolved.id, **kwargs)
+            saved = await self.tasks.update_task(resolved.id, **kwargs)
         else:
             saved = resolved
         self._activity(
@@ -1322,7 +1323,7 @@ class TaskAgent:
                 return resolved
             if not self._owns_claim(deduplication_key):
                 return self._lost_claim("change_status", resolved.id)
-            await self.vikunja.delete_task(resolved.id)
+            await self.tasks.delete_task(resolved.id)
             self._activity(
                 task_id=resolved.id,
                 source=source,
@@ -1352,7 +1353,7 @@ class TaskAgent:
             return resolved
         if not self._owns_claim(deduplication_key):
             return self._lost_claim("change_status", resolved.id)
-        saved = await self.vikunja.update_task(
+        saved = await self.tasks.update_task(
             resolved.id,
             done=status == STATUS_DONE,
             label_group=STATUS_LABELS,
@@ -1413,7 +1414,7 @@ class TaskAgent:
     async def _report(self, tasks: list[Task]) -> AgentResult:
         comments: dict[int, list] = {}
         for task in tasks:
-            comments[task.id] = await self.vikunja.list_comments(task.id)
+            comments[task.id] = await self.tasks.list_comments(task.id)
         return AgentResult(
             action="report",
             user_message=format_report(
@@ -1551,8 +1552,8 @@ class TaskAgent:
             if not self._owns_claim(key):
                 return self._lost_claim(str(spec.get("action") or "create"), task_id)
             try:
-                await self.vikunja.sync_task_labels(task_id, labels)
-            except VikunjaError:
+                await self.tasks.sync_task_labels(task_id, labels)
+            except TaskError:
                 return AgentResult(
                     action=str(spec.get("action") or "create"),
                     user_message=(
@@ -1575,17 +1576,17 @@ class TaskAgent:
                     return self._lost_claim(str(spec.get("action") or "create"), task_id)
                 try:
                     if spec.get("assign_mode") == "me":
-                        await self.vikunja.assign_me(task_id)
+                        await self.tasks.assign_me(task_id)
                     else:
-                        await self.vikunja.assign_user(task_id, int(spec["assign_user_id"]))
+                        await self.tasks.assign_user(task_id, int(spec["assign_user_id"]))
                     spec["assign_done"] = True
                     if key:
                         self.store.set_event(key, stage="task_ready", task_id=task_id, payload=spec)
-                except VikunjaError as exc:
+                except TaskError as exc:
                     return AgentResult(
                         action=str(spec.get("action") or "create"),
                         user_message=(
-                            f"Задача #{task_id} записана, но назначить исполнителя не удалось: {_vikunja_message(exc)}"
+                            f"Задача #{task_id} записана, но назначить исполнителя не удалось: {_task_message(exc)}"
                         ),
                         task_id=task_id,
                         created_task=bool(spec.get("created")),
@@ -1599,9 +1600,9 @@ class TaskAgent:
                 if not self._owns_claim(key):
                     return self._lost_claim(str(spec.get("action") or "create"), task_id)
                 try:
-                    await self.vikunja.add_comment(task_id, comment)
+                    await self.tasks.add_comment(task_id, comment)
                     spec["comment_done"] = True
-                except VikunjaError:
+                except TaskError:
                     if key:
                         self.store.set_event(
                             key,
@@ -1632,8 +1633,8 @@ class TaskAgent:
 
     async def _assignment_present(self, task_id: int, spec: dict) -> bool:
         try:
-            tasks = await self.vikunja.list_tasks()
-        except VikunjaError:
+            tasks = await self.tasks.list_tasks()
+        except TaskError:
             return False
         task = next((item for item in tasks if item.id == task_id), None)
         if task is None:
@@ -1653,8 +1654,8 @@ class TaskAgent:
         if not target:
             return False
         try:
-            comments = await self.vikunja.list_comments(task_id)
-        except VikunjaError:
+            comments = await self.tasks.list_comments(task_id)
+        except TaskError:
             return False
         return any(str(getattr(item, "text", "") or "").strip() == target for item in comments)
 
@@ -1666,15 +1667,15 @@ class TaskAgent:
             self.store.add_artifact(path, kind, result.task_id, transcript, source)
             if result.task_id and result.action in {"create", "append", "change_status"} and (path or transcript):
                 try:
-                    await self.vikunja.add_comment(
+                    await self.tasks.add_comment(
                         result.task_id,
                         build_comment("факт", source, f"Файл: {path}\nТранскрипт: {transcript}".strip()),
                     )
-                except VikunjaError:
+                except TaskError:
                     self._log.warning("attachment comment failed")
 
     async def _owner_name(self) -> str | None:
-        method = getattr(self.vikunja, "current_user", None)
+        method = getattr(self.tasks, "current_user", None)
         if method is None:
             return None
         try:
@@ -2156,7 +2157,9 @@ def _public_extra(extra: dict | None) -> dict:
     return {key: extra.get(key) for key in allowed if key in extra}
 
 
-def _vikunja_message(exc: VikunjaError) -> str:
+def _task_message(exc: TaskError) -> str:
+    if not isinstance(exc, VikunjaError):
+        return exc.safe_message
     if exc.status == 401:
         return "Vikunja отклонила токен. Проверьте VIKUNJA_TOKEN в .env."
     if exc.status == 404:

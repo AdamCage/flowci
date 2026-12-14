@@ -14,7 +14,7 @@ from flowci.ingest import start_ingest
 from flowci.llm import RouterAI
 from flowci.schedule import ReminderScheduler
 from flowci.store import Store
-from flowci.vikunja import VikunjaClient
+from flowci.task_backend import open_tasks
 from flowci.webui import FlowCIWeb
 
 
@@ -36,16 +36,16 @@ async def _async_main() -> None:
         log.warning("BookStack отключён. %s", exc)
         bookstack = None
     store = Store(settings.db_path)
-    vikunja = VikunjaClient(settings)
+    tasks = open_tasks(settings, store)
     llm = RouterAI(settings)
-    agent = TaskAgent(settings, store, vikunja, llm)
+    agent = TaskAgent(settings, store, tasks, llm)
     bot = dispatcher = None
     if settings.tg_bot_token:
         from flowci.telegram import build_bot, build_dispatcher
 
         bot = build_bot(settings)
         dispatcher = build_dispatcher(settings, store, agent)
-    ui = FlowCIWeb(settings, vikunja, store, bookstack) if settings.flowci_web_password else None
+    ui = FlowCIWeb(settings, tasks, store, bookstack) if settings.flowci_web_password else None
 
     async def send(text: str) -> int | bool | None:
         assert bot is not None
@@ -76,7 +76,7 @@ async def _async_main() -> None:
         scheduler.shutdown()
         if runner is not None:
             await runner.cleanup()
-        await vikunja.aclose()
+        await tasks.aclose()
         await llm.aclose()
         if bookstack is not None:
             await bookstack.aclose()

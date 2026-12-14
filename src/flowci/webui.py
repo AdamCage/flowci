@@ -1,15 +1,15 @@
-"""Loopback workspace for Vikunja tasks and BookStack pages."""
+"""Веб-интерфейс для задач и базы знаний FlowCI."""
 
 from __future__ import annotations
 
+import asyncio
+import secrets
 import hmac
-import json
 import re
 from datetime import datetime
 from hashlib import sha256
 from html import escape
 from pathlib import Path
-from urllib.parse import urlencode
 from uuid import uuid4
 
 from aiohttp import BasicAuth, web
@@ -18,33 +18,37 @@ from flowci.bookstack import BookStack, BookStackError
 from flowci.config import Settings, resolve_timezone
 from flowci.formatting import STATUS_DONE, STATUS_LABELS, STATUS_TODO, parse_dt, strip_tags, to_utc_iso
 from flowci.store import Store
-from flowci.vikunja import Task, VikunjaClient, VikunjaError
+from flowci.tasks import Task, TaskError
+from flowci.task_backend import SQLiteTasks, TaskBackend
 
-_STATUS_KEYS = dict(zip(STATUS_LABELS, ("todo", "doing", "blocked", "done"), strict=True))
-_MONTHS = ("января", "февраля", "марта", "апреля", "мая", "июня",
-           "июля", "августа", "сентября", "октября", "ноября", "декабря")
-_HEADERS = {
-    "Cache-Control": "no-store",
-    "Content-Security-Policy": "default-src 'none'; style-src 'self'; font-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
-    "Referrer-Policy": "no-referrer",
-    "X-Content-Type-Options": "nosniff",
-}
-_VIKUNJA_ERROR = "Не удалось получить данные Vikunja. Повторите попытку или проверьте подключение."
+from flowci.components import PAGE, Page, action, message as _message, option as _option, url as _query
+from flowci.workspace import DEFAULT, Workspace
+from flowci.tasklist import revision as _revision, filters, priority_options, status as _status, task_list
+from flowci.teamweb import TeamRoutes
+
+_TASK_ERROR = "Не удалось получить задачи. Повторите попытку."
 
 
-class FlowCIWeb:
-    def __init__(self, settings: Settings, vikunja: VikunjaClient, store: Store, bookstack: BookStack | None) -> None:
+class FlowCIWeb(TeamRoutes):
+    def __init__(self, settings: Settings, tasks: TaskBackend, store: Store, bookstack: BookStack | None) -> None:
         self._password = settings.flowci_web_password.encode()
-        self._csrf = hmac.new(self._password, b"flowci-web-form", sha256).hexdigest()
+        self._team = Workspace(store.path)
+        self._hosts = {"127.0.0.1", "localhost", settings.flowci_web_host.lower()}
+        self._edit_lock = asyncio.Lock()
+        self._auth_limit = asyncio.Semaphore(3)
+        self._csrf_key = secrets.token_bytes(32)
         self._zone = resolve_timezone(settings.flowci_timezone)
         self._timezone_name = settings.flowci_timezone
-        self._vikunja = vikunja
+        self._tasks_store = tasks
+        self._local = isinstance(tasks, SQLiteTasks)
         self._store = store
         self._bookstack = bookstack
 
     def register(self, app: web.Application) -> None:
         app.middlewares.append(self._access)
+        self.register_team(app)
         app.router.add_get("/", self._home)
+        app.router.add_get("/assets/flowci.js", self._js)
         app.router.add_get("/assets/flowci.css", self._css)
         app.router.add_get(r"/assets/{font:manrope-(latin|cyrillic)\.woff2}", self._font)
         app.router.add_get("/tasks", self._tasks)
@@ -58,29 +62,50 @@ class FlowCIWeb:
     @web.middleware
     async def _access(self, request: web.Request, handler):
         path = request.path
-        if path not in {"/", "/tasks", "/knowledge"} and not path.startswith(("/tasks/", "/knowledge/")):
+        if path in {"/health", "/v1/events", "/v1/worklogs"} or path.startswith("/assets/"):
             return await handler(request)
-        if request.host.partition(":")[0].lower() not in {"127.0.0.1", "localhost"}:
+        if request.host.partition(":")[0].lower() not in self._hosts:
             raise web.HTTPForbidden()
         try:
             identity = BasicAuth.decode(request.headers.get("Authorization", ""), encoding="utf-8")
         except ValueError:
             identity = None
-        if identity is None or identity.login != "flowci" or not hmac.compare_digest(self._password, identity.password.encode()):
+        valid = False
+        if identity is not None:
+            if identity.login == "flowci":
+                valid = bool(self._password) and hmac.compare_digest(self._password, identity.password.encode())
+            else:
+                async with self._auth_limit:
+                    valid = await asyncio.to_thread(self._team.authenticate, identity.login, identity.password)
+        if not valid:
             raise web.HTTPUnauthorized(headers={
                 "WWW-Authenticate": 'Basic realm="FlowCI", charset="UTF-8"',
                 "Cache-Control": "no-store",
             })
+        csrf = hmac.new(self._csrf_key, ("flowci-web-form:" + identity.login).encode(), sha256).hexdigest()
+        page = request[PAGE] = Page(self._team, identity.login, csrf)
         if request.method == "POST":
-            data = await request.post()
-            if not hmac.compare_digest(self._csrf.encode(), str(data.get("csrf", "")).encode()):
+            try:
+                data = await request.post()
+            except web.HTTPRequestEntityTooLarge:
+                return page.render("import", "Размер файла превышен", _message(
+                    "Выберите файл FlowCI до 512 КиБ.", error=True), back=("/import", "К импорту"), status=413)
+            if any(not isinstance(value, str) and not (key == "file" and path == "/import") for key, value in data.items()):
+                raise web.HTTPBadRequest()
+            if not hmac.compare_digest(csrf.encode(), str(data.get("csrf", "")).encode()):
                 raise web.HTTPForbidden()
         try:
+            if request.method == "POST" and path.startswith("/tasks/"):
+                async with self._edit_lock:
+                    return await handler(request)
             return await handler(request)
-        except VikunjaError:
-            return _layout("tasks", "Задачи", _message(_VIKUNJA_ERROR, error=True), status=502)
+        except TaskError:
+            return page.render("tasks", "Задачи", _message(_TASK_ERROR, error=True), status=502)
+        except ValueError as exc:
+            return page.render("tasks", "Проверьте данные", _message(str(exc), error=True),
+                               back=("/tasks", "К задачам"), status=422)
         except BookStackError as exc:
-            return _layout("knowledge", "База знаний", _message(str(exc), error=True), status=502)
+            return page.render("knowledge", "База знаний", _message(str(exc), error=True), status=502)
 
     async def _home(self, request: web.Request) -> web.Response:
         raise web.HTTPSeeOther("/tasks")
@@ -91,144 +116,163 @@ class FlowCIWeb:
     async def _font(self, request: web.Request) -> web.Response:
         return web.FileResponse(Path(__file__).with_name("fonts") / request.match_info["font"])
 
-    async def _tasks(self, request: web.Request) -> web.Response:
-        query = request.query.get("q", "").strip()[:250]
-        state = request.query.get("state", "")
-        tasks = [
-            task for task in await self._vikunja.list_tasks()
-            if (not state or _STATUS_KEYS[_status(task)] == state) and (not query or query.casefold() in task.title.casefold())
-        ]
-        filters = [("", "Все задачи"), *((key, title) for title, key in _STATUS_KEYS.items())]
-        options = "".join(_option(key, label, state) for key, label in filters)
-        form = f'''<form class="search task-filter" method="get" action="/tasks">
-          <label>Поиск по названию<input type="search" name="q" value="{escape(query)}" maxlength="250"></label>
-          <label>Статус<select name="state">{options}</select></label>
-          <button class="button secondary">Применить</button>
-        </form>'''
-        rows = []
-        for task in tasks:
-            status = _status(task)
-            due = self._due_caption(task)
-            link = _query(f"/tasks/{task.id}", q=query, state=state)
-            rows.append(f'''<li class="task-row">
-              <a class="row-title" href="{escape(link)}"><span class="task-id">#{task.id}</span>{escape(task.title)}</a>
-              <span class="status {_STATUS_KEYS[status]}">{escape(status)}</span>
-              <span class="due">{due}</span>
-            </li>''')
-        if rows:
-            content = '''<div class="list-heading" aria-hidden="true"><span>Название</span><span>Статус</span><span>Срок</span></div>'''
-            content += f'<ul class="task-list" aria-label="Список задач">{"".join(rows)}</ul>'
-        elif query or state:
-            content = '<p class="empty">Задач с такими фильтрами нет. <a href="/tasks">Сбросить фильтры</a></p>'
-        else:
-            content = '<p class="empty">Задач пока нет. Создайте первую задачу.</p>'
-        return _layout("tasks", "Задачи", form + content, action='<a class="button" href="/tasks/new">Новая задача</a>')
+    async def _js(self, request):
+        return web.FileResponse(Path(__file__).with_name("webui.js"))
 
-    async def _new_task(self, request: web.Request) -> web.Response:
-        return self._task_form(None, key=uuid4().hex)
+    async def _tasks(self, request):
+        return task_list(request[PAGE], await self._tasks_store.list_tasks(), self._team, request.query, self._zone)
 
-    async def _task(self, request: web.Request) -> web.Response:
+    async def _new_task(self, request):
+        return await self._task_form(request, None, key=uuid4().hex)
+
+    async def _task(self, request):
         task = await self._find_task(request)
         if task is None:
-            return _missing("tasks", "Задача недоступна.")
-        return self._task_form(task, q=request.query.get("q", ""), state=request.query.get("state", ""),
-                               notice=request.query.get("notice", ""))
+            return request[PAGE].missing("tasks", "Задача недоступна.")
+        return await self._task_form(request, task, notice=request.query.get("notice", ""))
+
+    async def _fields(self, data, task_id):
+        project = str(data.get("system", DEFAULT))
+        owner = str(data.get("assignee", ""))
+        parent = str(data.get("parent", ""))
+        if parent and (not re.fullmatch(r"[1-9][0-9]{0,9}", parent)
+                       or await self._tasks_store.get_project_task(int(parent)) is None):
+            raise ValueError("Родительская задача недоступна.")
+        binding = (project, owner, int(parent) if parent else None)
+        self._team.assign(task_id, *binding, check=True)
+        return binding
+
+    def _binding(self, task):
+        return self._team.assignments().get(task.id, (DEFAULT, "", None))
 
     async def _find_task(self, request: web.Request) -> Task | None:
         task_id = request.match_info["task_id"]
-        return await self._vikunja.get_project_task(int(task_id)) if len(task_id) <= 10 else None
+        return await self._tasks_store.get_project_task(int(task_id)) if len(task_id) <= 10 else None
 
     async def _create_task(self, request: web.Request) -> web.Response:
+        page = request[PAGE]
         data = await request.post()
         title, due, error = self._task_input(data)
         key = str(data.get("key", ""))
         if re.fullmatch(r"[0-9a-f]{32}", key) is None:
             raise web.HTTPBadRequest()
+        try:
+            binding = await self._fields(data, 0)
+        except ValueError as exc:
+            error = str(exc)
         if error:
-            return self._task_form(None, key=key, submitted=data, error=error)
+            return await self._task_form(request, None, key=key, submitted=data, error=error)
         meta_key = f"web-create:{key}"
         marker = f"flowci-event:web-{key}"
+
+        def remember(task: Task) -> None:
+            if not self._local:
+                self._team.assign(task.id, *binding)
+            self._store.set_meta(meta_key, str(task.id))
+            self._store.audit(page.login, "create", task.id, "Задача создана")
+
         if not self._store.claim_meta(meta_key):
             task_id = self._store.get_meta(meta_key)
             if task_id:
                 raise web.HTTPSeeOther(f"/tasks/{task_id}")
-            saved = await self._vikunja.find_task_by_marker(marker)
+            saved = await self._tasks_store.find_task_by_marker(marker)
             if saved is not None:
-                self._store.set_meta(meta_key, str(saved.id))
+                remember(saved)
                 raise web.HTTPSeeOther(f"/tasks/{saved.id}")
-            return _layout("tasks", "Создание задачи", _message(
+            return page.render("tasks", "Создание задачи", _message(
                 "Эта форма уже отправлена. Проверьте список задач перед созданием новой.", error=True,
             ), status=409, back=("/tasks", "К задачам"))
 
-        def remember(task: Task) -> None:
-            self._store.set_meta(meta_key, str(task.id))
-            self._store.audit("web", "create", task.id, "Задача создана")
-
         try:
-            task = await self._vikunja.create_task(title=title, description="", due_date=due, labels=[STATUS_TODO],
-                                                   on_created=remember, event_marker=marker)
-        except VikunjaError:
+            task = await self._tasks_store.create_task(title=title, description="", due_date=due, labels=[STATUS_TODO],
+                                                   priority=int(data.get("priority", 0)),
+                                                   on_created=remember, event_marker=marker,
+                                                   **({"binding": binding} if self._local else {}))
+        except TaskError:
             saved_id = self._store.get_meta(meta_key)
             if saved_id:
                 raise web.HTTPSeeOther(f"/tasks/{saved_id}?notice=partial") from None
-            return _layout("tasks", "Создание задачи", _message(
-                "Vikunja не подтвердила создание. Проверьте список задач перед повторной попыткой.", error=True,
+            return page.render("tasks", "Создание задачи", _message(
+                "Не удалось подтвердить создание задачи. Проверьте список задач перед повторной попыткой.", error=True,
             ), status=502, back=("/tasks", "К задачам"))
-        raise web.HTTPSeeOther(f"/tasks/{task.id}?notice=created")
+        raise web.HTTPSeeOther(_query(f"/tasks/{task.id}", **filters(request.query), notice="created"))
 
     async def _update_task(self, request: web.Request) -> web.Response:
+        page = request[PAGE]
         task = await self._find_task(request)
         if task is None:
-            return _missing("tasks", "Задача недоступна.")
+            return page.missing("tasks", "Задача недоступна.")
         data = await request.post()
-        q, state = str(data.get("q", ""))[:250], str(data.get("state", ""))[:20]
-        if data.get("revision") != _revision(task):
-            return self._task_form(task, q=q, state=state, status=409,
+        previous = self._binding(task)
+        if data.get("revision") != _revision(task, previous):
+            return await self._task_form(request, task, status=409,
                                    error="Карточка изменилась. Проверьте последние значения перед сохранением.")
+        if "move" in data:
+            target = data.get("move")
+            if task.done or target not in STATUS_LABELS[:-1]:
+                return await self._task_form(request, task, status=422,
+                    error="Завершить или возобновить задачу можно в карточке.")
+            if target != _status(task):
+                try:
+                    moved = await self._tasks_store.update_task(task.id, label_group=STATUS_LABELS,
+                                                            label_value=target, expected_task=task)
+                except TaskError:
+                    moved = await self._find_task(request)
+                if moved is None or _status(moved) != target:
+                    return page.render("tasks", "Проверьте статус", _message(
+                        "Не удалось подтвердить перемещение. Обновите доску.", error=True),
+                        back=(_query("/tasks", **filters(request.query)), "К доске"), status=409)
+                self._store.audit(page.login, "move", task.id, target)
+            raise web.HTTPSeeOther(_query("/tasks", **filters(request.query)))
         title, due, error = self._task_input(data)
+        try:
+            binding = await self._fields(data, task.id) if "system" in data else previous
+        except ValueError as exc:
+            error = str(exc)
         old_status = _status(task)
         status = STATUS_DONE if data.get("intent") == "complete" else str(data.get("status", ""))
         if status not in STATUS_LABELS or (status == STATUS_DONE and old_status != STATUS_DONE and data.get("intent") != "complete"):
             error = "Выберите доступный статус или нажмите «Завершить задачу»."
         if error:
-            return self._task_form(task, q=q, state=state, submitted=data, error=error)
+            return await self._task_form(request, task, submitted=data, error=error)
         status_changed = status != old_status
         label_changed = status_changed or [label for label in task.labels if label in STATUS_LABELS] != [status]
         due_changed = str(data.get("due", "")) != self._local_due(task)
-        if label_changed or due_changed or title != task.title:
+        priority = int(data.get("priority", task.priority))
+        local_assignment = self._local and binding != previous
+        if label_changed or due_changed or title != task.title or priority != task.priority or local_assignment:
             try:
-                saved = await self._vikunja.update_task(
+                saved = await self._tasks_store.update_task(
                     task.id, title=title if title != task.title else None, due_date=due,
-                    set_due_date=due_changed, done=status == STATUS_DONE if status_changed else None,
+                    priority=priority if priority != task.priority else None, set_due_date=due_changed, done=status == STATUS_DONE if status_changed else None,
                     label_group=STATUS_LABELS if label_changed else None,
                     label_value=status if label_changed else None, expected_task=task,
+                    **({"binding": binding} if local_assignment else {}),
                 )
-            except VikunjaError as exc:
-                current = await self._vikunja.get_project_task(task.id)
+            except TaskError as exc:
+                current = await self._tasks_store.get_project_task(task.id)
                 if current is None:
-                    return _missing("tasks", "Задача недоступна.")
-                return self._task_form(current, q=q, state=state, status=409 if exc.status == 409 else 502,
+                    return page.missing("tasks", "Задача недоступна.")
+                return await self._task_form(request, current, status=409 if exc.status == 409 else 502,
                                        error="Не удалось подтвердить все изменения. Проверьте текущие значения карточки.")
-            if saved.title != title or _status(saved) != status or (due_changed and parse_dt(saved.due_date) != parse_dt(due)):
-                return self._task_form(saved, q=q, state=state, status=409,
-                                       error="Vikunja вернула другие значения. Проверьте карточку перед повтором.")
-            self._store.audit("web", "update", task.id, "Карточка обновлена")
-        raise web.HTTPSeeOther(_query(f"/tasks/{task.id}", q=q, state=state, notice="saved"))
+            if saved.title != title or saved.priority != priority or _status(saved) != status or (due_changed and parse_dt(saved.due_date) != parse_dt(due)):
+                return await self._task_form(request, saved, status=409,
+                                       error="Значения задачи изменились. Проверьте карточку перед повтором.")
+            self._store.audit(page.login, "update", task.id, "Карточка обновлена")
+        if binding != previous:
+            if not self._local:
+                self._team.assign(task.id, *binding)
+            self._store.audit(page.login, "assign", task.id, "Обновлены проект и назначение")
+        raise web.HTTPSeeOther(_query(f"/tasks/{task.id}", **filters(request.query), notice="saved"))
 
     def _local_due(self, task: Task) -> str:
         due = parse_dt(task.due_date)
         return due.astimezone(self._zone).strftime("%Y-%m-%dT%H:%M") if due is not None else ""
 
-    def _due_caption(self, task: Task) -> str:
-        due = parse_dt(task.due_date)
-        if due is None:
-            return "Без срока"
-        local = due.astimezone(self._zone)
-        caption = f"{local.day} {_MONTHS[local.month - 1]} {local.year}, {local:%H:%M}"
-        return f'<span class="due-label">Срок </span><time datetime="{local.isoformat()}">{caption}</time>'
-
     def _task_input(self, data) -> tuple[str, str | None, str]:
         title = str(data.get("title", "")).strip()
+        if str(data.get("priority", "0")) not in ("0", "1", "2", "3", "4", "5"):
+            return title, None, "Выберите приоритет."
         if not title or len(title) > 250:
             return title, None, "Введите название задачи длиной от 1 до 250 символов."
         due = str(data.get("due", ""))
@@ -240,7 +284,7 @@ class FlowCIWeb:
         except (ValueError, OverflowError):
             return title, None, "Выберите дату и время срока в полях карточки."
 
-    def _task_form(self, task: Task | None, *, key: str = "", q: str = "", state: str = "", notice: str = "",
+    async def _task_form(self, request, task: Task | None, *, key: str = "", notice: str = "",
                    submitted=None, error: str = "", status: int = 200) -> web.Response:
         heading = "Новая задача" if task is None else f"Задача #{task.id}"
         title = task.title if task else ""
@@ -250,109 +294,68 @@ class FlowCIWeb:
             title = str(submitted.get("title", ""))
             due = str(submitted.get("due", ""))
             selected = str(submitted.get("status", selected))
-        hidden = {"csrf": self._csrf, "q": q, "state": state}
+        page = request[PAGE]
+        context = filters(request.query)
+        values = submitted if submitted is not None else ({} if task else request.query)
+        project, owner, parent = self._binding(task) if task else (context.get("project", DEFAULT), "", None)
+        project = values.get("system", project)
+        owner = values.get("assignee", owner)
+        parent = str(values.get("parent", parent or ""))
+        priority = str(task.priority if task else 0)
+        if submitted is not None:
+            priority = str(submitted.get("priority", priority))
+        hidden = {"csrf": page.csrf}
+        choices = await self._tasks_store.list_tasks()
+        parents = "".join(_option(str(t.id), f"#{t.id} {t.title}", parent) for t in choices if not task or t.id != task.id)
+
         if task is None:
             hidden["key"] = key
             field = ""
             primary = "Создать задачу"
         else:
-            hidden["revision"] = _revision(task)
+            hidden["revision"] = _revision(task, self._binding(task))
             available = STATUS_LABELS if task.done else STATUS_LABELS[:-1]
             options = "".join(_option(item, item, selected) for item in available)
             field = f'<label>Статус<select name="status">{options}</select></label>'
             primary = "Сохранить изменения"
         complete = '' if task is None or task.done else '<button class="button secondary" name="intent" value="complete">Завершить задачу</button>'
         inputs = "".join(f'<input type="hidden" name="{name}" value="{escape(value)}">' for name, value in hidden.items())
-        feedback = {"created": "Задача создана.", "saved": "Изменения сохранены.",
+        feedback = {"created": "Задача создана.", "saved": "Изменения сохранены.", "logged": "Результат записан.",
                     "partial": "Задача создана. Не удалось подтвердить установку метки статуса."}.get(notice, "")
         message = _message(error or feedback, error=bool(error or notice == "partial")) if error or feedback else ""
         description = strip_tags(task.description) if task else ""
         description = re.sub(r"(?:^|\n)flowci-event:web-[0-9a-f]{32}\s*$", "", description).strip()
         body = f'<section class="task-description"><h2>Описание</h2><p class="document-text">{escape(description)}</p></section>' if description else ""
         form = f'''{message}<form class="edit-form" method="post">
-          {inputs}<label>Название<input name="title" value="{escape(title)}" required maxlength="250"></label>
-          <div class="edit-grid"><label>Срок <small>{escape(self._timezone_name)}</small>
+          {inputs}<label>Название<textarea rows="1" name="title" required maxlength="250">{escape(title)}</textarea></label>
+          <div class="edit-grid">
+          <label>Проект<select name="system">{page.project_options(project)}</select></label>
+          <label>Ответственный<select name="assignee"><option value="">Не назначен</option>{page.member_options(owner, True)}</select></label>
+          <label>Родительская задача<select name="parent"><option value="">Нет</option>{parents}</select></label>
+          <label>Приоритет<select name="priority">{priority_options(priority)}</select></label>
+          <label>Срок <small>{escape(self._timezone_name)}</small>
           <input type="datetime-local" name="due" value="{escape(due)}"></label>{field}</div>
           <div class="actions"><button class="button" name="intent" value="save">{primary}</button>{complete}</div>
         </form>{body}'''
-        return _layout("tasks", heading, form, back=(_query("/tasks", q=q, state=state), "К задачам"),
-                       status=status if status != 200 or not error else 422)
-
-    async def _knowledge(self, request: web.Request) -> web.Response:
-        query = request.query.get("q", "").strip()[:250]
-        if self._bookstack is None:
-            return _layout("knowledge", "База знаний", '<p class="empty">BookStack не подключён. Обратитесь к оператору FlowCI.</p>')
-        form = f'''<form class="search" method="get" action="/knowledge">
-          <label>Поиск по книге<input type="search" name="q" value="{escape(query)}" placeholder="Инструкция по установке" maxlength="250" required></label>
-          <button class="button">Найти</button>
-        </form>'''
-        if not query:
-            content = '<p class="empty">Введите название страницы или ключевое слово.</p>'
-        else:
-            try:
-                pages = await self._bookstack.search(query)
-            except BookStackError as exc:
-                return _layout("knowledge", "База знаний", form + _message(str(exc), error=True), status=502)
-            rows = "".join(f'<li><a href="{escape(_query(f"/knowledge/{page.id}", q=query))}">{escape(page.title)}</a></li>' for page in pages)
-            content = f'<ul class="knowledge-list" aria-label="Результаты поиска">{rows}</ul>' if rows else '<p class="empty">Страниц по этому запросу нет. Попробуйте другое слово.</p>'
-        return _layout("knowledge", "База знаний", form + content)
+        actions = ""
+        if task:
+            actions = action(_query("/tasks/new", project=project, parent=str(task.id)), "Подзадача", secondary=True)
+            assignments = self._team.assignments()
+            children = [t for t in choices if assignments.get(t.id, (None, None, None))[2] == task.id]
+            if children:
+                form += '<h2>Подзадачи</h2><ul class="plain">' + "".join(
+                    f'<li><a href="/tasks/{t.id}">#{t.id} {escape(t.title)}</a> · {_status(t)}</li>' for t in children) + '</ul>'
+            form += self.result_form(page, task)
+        return page.render("tasks", heading, form, back=(_query("/tasks", **context), "К задачам"),
+                           action=actions, status=status if status != 200 or not error else 422)
 
     async def _knowledge_page(self, request: web.Request) -> web.Response:
+        page = request[PAGE]
         page_id = request.match_info["page_id"]
-        page = await self._bookstack.read_page(int(page_id)) if self._bookstack is not None and len(page_id) <= 10 else None
-        if page is None:
-            return _missing("knowledge", "Страница недоступна в настроенной книге.")
+        article = await self._bookstack.read_page(int(page_id)) if self._bookstack is not None and len(page_id) <= 10 else None
+        if article is None:
+            return page.missing("knowledge", "Страница недоступна в настроенной книге.")
         back = (_query("/knowledge", q=request.query.get("q", "")[:250]), "К поиску")
-        source = f'<a class="button secondary" href="{escape(page.url)}">Открыть в BookStack</a>'
-        text = f'<article class="document-text">{escape(page.text)}</article>' if page.text else '<p class="empty">Откройте страницу в BookStack, чтобы посмотреть её содержимое.</p>'
-        return _layout("knowledge", page.title, text, action=source, back=back)
-
-
-def _status(task: Task) -> str:
-    if task.done:
-        return STATUS_DONE
-    return next((item for item in STATUS_LABELS[:-1] if item in task.labels), STATUS_TODO)
-
-
-def _revision(task: Task) -> str:
-    return sha256(json.dumps((task.title, task.due_date, _status(task)), ensure_ascii=False).encode()).hexdigest()
-
-
-def _query(path: str, **values: str) -> str:
-    query = urlencode({key: value for key, value in values.items() if value})
-    return f"{path}?{query}" if query else path
-
-
-def _option(value: str, label: str, selected: str) -> str:
-    active = " selected" if value == selected else ""
-    return f'<option value="{escape(value)}"{active}>{escape(label)}</option>'
-
-
-def _message(text: str, *, error: bool) -> str:
-    style, role = ("error", "alert") if error else ("success", "status")
-    return f'<p class="notice {style}" role="{role}">{escape(text)}</p>'
-
-
-def _missing(section: str, message: str) -> web.Response:
-    name = "Задачи" if section == "tasks" else "База знаний"
-    return _layout(section, name, _message(message, error=True), status=404, back=(f"/{section}", f"В раздел «{name}»"))
-
-
-def _layout(section: str, heading: str, content: str, *, action: str = "", back: tuple[str, str] | None = None,
-            status: int = 200) -> web.Response:
-    nav = []
-    for key, name, origin in (("tasks", "Задачи", "Vikunja"), ("knowledge", "База знаний", "BookStack")):
-        current = ' aria-current="page"' if key == section else ""
-        nav.append(f'<a href="/{key}"{current}>{name}<small>{origin}</small></a>')
-    breadcrumb = f'<a class="back" href="{escape(back[0])}">{escape(back[1])}</a>' if back else ""
-    title = escape(heading)
-    html = f'''<!doctype html>
-<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{title} · FlowCI</title><link rel="stylesheet" href="/assets/flowci.css"></head>
-<body><a class="skip" href="#content">К содержимому</a><div class="workspace">
-<aside class="rail"><a class="brand" href="/tasks">Flow<span>CI</span></a>
-<nav aria-label="Разделы FlowCI">{"".join(nav)}</nav></aside>
-<main id="content" class="work"><div class="sheet">{breadcrumb}
-<header class="page-heading"><h1>{title}</h1>{action}</header>{content}</div></main>
-</div></body></html>'''
-    return web.Response(text=html, status=status, content_type="text/html", headers=_HEADERS)
+        source = f'<a class="button secondary" href="{escape(article.url)}">Открыть в BookStack</a>'
+        text = f'<article class="document-text">{escape(article.text)}</article>' if article.text else '<p class="empty">Откройте страницу в BookStack, чтобы посмотреть её содержимое.</p>'
+        return page.render("knowledge", article.title, text, action=source, back=back)

@@ -96,6 +96,16 @@ class Settings:
     bookstack_token_secret: str = ""
     bookstack_book_id: int = 0
     flowci_web_password: str = ""
+    flowci_web_host: str = "localhost"
+    flowci_task_backend: str = "auto"
+
+    @property
+    def task_backend(self) -> str:
+        if self.flowci_task_backend == "auto":
+            return "vikunja" if self.vikunja_token or self.vikunja_project_id else "sqlite"
+        if self.flowci_task_backend not in {"sqlite", "vikunja"}:
+            raise RuntimeError("Укажите sqlite, vikunja или auto в FLOWCI_TASK_BACKEND.")
+        return self.flowci_task_backend
 
     def __repr__(self) -> str:
         parts: list[str] = []
@@ -124,6 +134,7 @@ class Settings:
             "routerai_api_key_set": bool(self.routerai_api_key),
             "tg_bot_token_set": bool(self.tg_bot_token),
             "tg_allowed_user_count": len(self.tg_allowed_user_ids),
+            "task_backend": self.task_backend,
             "vikunja_url": self.vikunja_url,
             "vikunja_token_set": bool(self.vikunja_token),
             "vikunja_project_id": self.vikunja_project_id,
@@ -174,6 +185,8 @@ def load_settings() -> Settings:
         bookstack_token_id=_raw("BOOKSTACK_TOKEN_ID"),
         bookstack_token_secret=_raw("BOOKSTACK_TOKEN_SECRET"),
         bookstack_book_id=_int("BOOKSTACK_BOOK_ID", 0),
+        flowci_task_backend=_raw("FLOWCI_TASK_BACKEND", "auto").lower(),
+        flowci_web_host=_raw("FLOWCI_WEB_HOST", "localhost"),
         flowci_web_password=_raw("FLOWCI_WEB_PASSWORD"),
     )
 
