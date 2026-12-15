@@ -350,3 +350,82 @@ assert not install.plan(root,profile)
     new = await execute("export", "--chat")
     assert new["file"] != report["file"] and new["minutes"] == 25 and path.read_bytes() == raw
     await execute("--login", "flowci", "export", "--chat", expected=1)
+
+
+def test_member_migration_keeps_credentials_and_blocked_status(tmp_path):
+    import sqlite3
+    from flowci.workspace import Workspace, password_hash
+    path = tmp_path / "previous.db"
+    db = sqlite3.connect(path)
+    db.execute("CREATE TABLE members(login TEXT PRIMARY KEY, name TEXT, password TEXT, active INTEGER DEFAULT 1, token TEXT UNIQUE)")
+    db.execute("INSERT INTO members VALUES('ira','Ирина',?,1,NULL)", (password_hash("member-password"),))
+    db.execute("INSERT INTO members VALUES('user','Иван',NULL,0,NULL)")
+    db.commit()
+    db.close()
+    team = Workspace(path, "boot-password")
+    assert team.authenticate("ira", "member-password")
+    assert not team.members()["ira"]["admin"] and not team.members()["user"]["active"]
+    team.save_member("ira", "Ирина", "", admin=True)
+    team.change_password("flowci", "boot-password", "new-password", "new-password")
+    team = Workspace(path, "boot-password")
+    assert team.members()["ira"]["admin"] and team.members()["flowci"]["admin"]
+    assert team.authenticate("flowci", "new-password")
+    assert not team.authenticate("flowci", "boot-password")
+
+
+async def test_delegate_admin_and_block_accounts(webapp):
+    client, ui, _ = webapp
+    team = ui._team
+    team.save_member("ira", "Ирина", "member-password", create=True)
+    owner = await csrf(client)
+    user = await csrf(client, "/account", MEMBER)
+    promote = dict(login="ira", name="Ирина", csrf=owner, role="admin", active="yes")
+    assert (await client.post("/team", headers=ADMIN, data=promote)).status == 200
+    assert "Добавить участника" in await (await client.get("/team", headers=MEMBER)).text()
+    for target in ["flowci", "ira"]:
+        forbidden = dict(login=target, name="Стоп", role="member", active="no", csrf=user)
+        assert (await client.post("/team", headers=MEMBER, data=forbidden)).status == 403
+        assert team.members()[target]["admin"] and team.members()[target]["active"]
+    create = dict(login="max", name="Максим", role="admin", create="1", csrf=user, password="another-password")
+    assert (await client.post("/team", headers=MEMBER, data=create)).status == 200
+    assert team.members()["max"]["admin"]
+    token = team.rotate_token("max")
+    target = dict(login="max", name="Максим", role="member", active="no", csrf=user)
+    assert (await client.post("/team", headers=MEMBER, data=target)).status == 200
+    assert not team.authenticate("max", "another-password")
+    assert not team.members()["max"]["admin"]
+    assert (await client.post("/team", headers=MEMBER, data=target | {"active": "yes"})).status == 200
+    assert team.authenticate("max", "another-password")
+    assert team.token_owner(token) is None
+    assert (await client.post("/team", headers=ADMIN, data=promote | {"role": "member"})).status == 200
+    assert (await client.post("/team", headers=MEMBER, data=target)).status == 403
+    with pytest.raises(PermissionError):
+        team.save_member("max", "Максим", "", actor="ira", admin=True)
+
+
+@pytest.mark.parametrize("login,auth,current", [("ira", MEMBER, "member-password"), ("flowci", ADMIN, "test-password")])
+async def test_password_change_own_only(webapp, login, auth, current):
+    client, ui, _ = webapp
+    team = ui._team
+    team.save_member("ira", "Ирина", "member-password", create=True)
+    token = team.rotate_token(login)
+    new = "новый-пароль-2026"
+    data = dict(csrf=await csrf(client, "/account", auth), action="password", current=current, new=new,
+                confirmation=new, login="flowci" if login == "ira" else "ira")
+    assert (await client.post("/account", headers=auth, data=data | {"csrf": ""})).status == 403
+    for changes in (dict(current="wrong"), dict(confirmation="mismatch"), dict(new="a", confirmation="a"),
+                    dict(new=current, confirmation=current)):
+        response = await client.post("/account", headers=auth, data=data | changes)
+        assert response.status == 422 and current not in await response.text()
+        assert team.token_owner(token) == login
+    result = await client.post("/account", headers=auth, data=data)
+    assert result.status == 200 and "Пароль изменён" in await result.text()
+    assert team.token_owner(token) is None
+    assert (await client.get("/account", headers=auth)).status == 401
+    assert (await client.get("/account", headers=ADMIN if login == "ira" else MEMBER)).status == 200
+    updated = {"Authorization": "Basic " + base64.b64encode(f"{login}:{new}".encode()).decode()}
+    assert (await client.get("/account", headers=updated)).status == 200
+    assert (await client.post("/account", headers=updated, data=data)).status == 403
+    issue = dict(csrf=await csrf(client, "/account", updated), issue="")
+    response = await client.post("/account", headers=updated, data=issue)
+    assert "Скопируйте ключ" in await response.text()

@@ -32,8 +32,7 @@ _TASK_ERROR = "Не удалось получить задачи. Повтори
 
 class FlowCIWeb(TeamRoutes):
     def __init__(self, settings: Settings, tasks: TaskBackend, store: Store, bookstack: BookStack | None) -> None:
-        self._password = settings.flowci_web_password.encode()
-        self._team = Workspace(store.path)
+        self._team = Workspace(store.path, settings.flowci_web_password)
         self._hosts = {"127.0.0.1", "localhost"}
         self._hosts.update(h.strip().lower() for h in settings.flowci_web_host.split(",") if h.strip())
         if settings.flowci_lan:
@@ -78,17 +77,14 @@ class FlowCIWeb(TeamRoutes):
             identity = None
         valid = False
         if identity is not None:
-            if identity.login == "flowci":
-                valid = bool(self._password) and hmac.compare_digest(self._password, identity.password.encode())
-            else:
-                async with self._auth_limit:
-                    valid = await asyncio.to_thread(self._team.authenticate, identity.login, identity.password)
+            async with self._auth_limit:
+                valid = await asyncio.to_thread(self._team.authenticate, identity.login, identity.password)
         if not valid:
             raise web.HTTPUnauthorized(headers={
                 "WWW-Authenticate": 'Basic realm="FlowCI", charset="UTF-8"',
                 "Cache-Control": "no-store",
             })
-        csrf = hmac.new(self._csrf_key, ("flowci-web-form:" + identity.login).encode(), sha256).hexdigest()
+        csrf = hmac.new(self._csrf_key, f"flowci-web-form:{identity.login}:{identity.password}".encode(), sha256).hexdigest()
         page = request[PAGE] = Page(self._team, identity.login, csrf)
         if request.method == "POST":
             try:

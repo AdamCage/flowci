@@ -99,7 +99,7 @@ class Page:
         self.members = team.members()
         self.projects = team.projects()
         self.login = login
-        self.admin = login == "flowci"
+        self.admin = bool(self.members[login]["admin"] and self.members[login]["active"])
         self.csrf = csrf
         self.hidden = f'<input type="hidden" name="csrf" value="{csrf}">'
 
@@ -107,7 +107,7 @@ class Page:
         return "".join(option(name, name, selected) for name in self.projects)
 
     def member_options(self, selected, active=False):
-        return "".join(option(key, m["name"] + ("" if m["active"] else " (отключён)"), selected)
+        return "".join(option(key, m["name"] + ("" if m["active"] else " (заблокирован)"), selected)
                        for key, m in self.members.items() if not active or m["active"] or key == selected)
 
     def render(self, section, heading, content, *, action="", back=None, status=200, project=""):
@@ -134,7 +134,7 @@ class Page:
 <path fill="#88dcc1" d="m1 31 7-8h7l-7 8Z"/></svg>Flow<span>CI</span></a>
 <button class="nav-toggle" aria-label="Разделы" aria-controls="sections" aria-expanded="false">{icon("menu")}</button>
 <nav id="sections" aria-label="Разделы FlowCI">{"".join(nav)}</nav>
-<a class="account" href="/account">{account}{icon("arrow")}</a></div></aside>
+<a class="account" href="/account" aria-label="Профиль · {escape(self.login)}">{account}{icon("arrow")}</a></div></aside>
 <main id="content" class="work"><div class="sheet">{breadcrumb}
 <header class="page-heading"><h1>{title}</h1>{action}</header>{content}</div></main>
 </div></body></html>'''

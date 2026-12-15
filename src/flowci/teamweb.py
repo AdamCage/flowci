@@ -13,7 +13,7 @@ from aiohttp import web
 
 from flowci import installer
 from flowci.bookstack import BookStackError
-from flowci.components import PAGE, SOURCES, action, duration, icon, marker, message, person, url
+from flowci.components import PAGE, SOURCES, action, duration, icon, marker, message, option, person, url
 from flowci.tasks import TaskError
 from flowci.vikunja import VikunjaError
 from flowci.worklog import LIMIT, unpack, validate
@@ -57,40 +57,65 @@ class TeamRoutes:
         page = request[PAGE]
         notice = message("Изменения сохранены.") if "saved" in request.query else ""
         if request.method == "POST":
-            if not page.admin:
-                raise web.HTTPForbidden()
             data = await request.post()
+            target = data.get("login", "").strip()
+            if not page.admin or target in ("flowci", page.login):
+                raise web.HTTPForbidden()
             try:
-                await asyncio.to_thread(self._team.save_member, data.get("login", "").strip(),
-                                        data.get("name", "").strip(), data.get("password", ""),
-                                        data.get("active") == "yes", create="create" in data)
+                role = data.get("role", "member")
+                if role not in ("admin", "member"):
+                    raise ValueError("Выберите роль участника.")
+                async with self._auth_limit:
+                    await asyncio.to_thread(self._team.save_member, target,
+                        data.get("name", "").strip(), data.get("password", ""),
+                        data.get("active") == "yes", create="create" in data,
+                        admin=role == "admin", actor=page.login)
+            except PermissionError:
+                raise web.HTTPForbidden()
             except ValueError as exc:
                 return page.render("team", "Команда", message(str(exc), error=True),
                                    back=("/team", "К участникам"), status=422)
             raise web.HTTPSeeOther("/team?saved=1")
+
+        def roles(admin):
+            selected = "admin" if admin else "member"
+            return f'''<label>Роль<select name="role">{option("member", "Участник", selected)}
+                {option("admin", "Администратор", selected)}</select></label>'''
+
         rows = ""
         for login, member in page.members.items():
             active = member["active"]
-            role = "Администратор" if login == "flowci" else "Участник" if active else "Отключён"
-            form = ""
-            if page.admin and login != "flowci":
-                form = f'''<details><summary>Изменить</summary><form method="post" class="edit-form">
+            role = "Администратор" if member["admin"] else "Участник"
+            access = '<span class="status done">Активен</span>' if active else '<span class="status blocked">Заблокирован</span>'
+            edit = ""
+            if page.admin and login not in ("flowci", page.login):
+                state = "yes" if active else "no"
+                edit = f'''<details class="member-edit" name="member-edit">
+                <summary aria-label="Изменить профиль {login}">Изменить</summary>
+                <form method="post" class="edit-form">
                 {page.hidden}<input type="hidden" name="login" value="{login}">
-                <label>Имя<input name="name" required maxlength="80" value="{escape(member["name"])}"></label>
-                <label>Новый пароль<input type="password" name="password" autocomplete="new-password" minlength="10" maxlength="256"></label>
-                <small>При смене пароля или отключении доступа ключ агента перестанет действовать.</small>
-                <label class="check"><input type="checkbox" name="active" value="yes" {"checked" if active else ""}>Доступ разрешён</label>
+                <label>Имя и фамилия<input name="name" required maxlength="80" value="{escape(member["name"])}"></label>
+                <div class="edit-grid">{roles(member["admin"])}
+                <label>Доступ<select name="active">{option("yes", "Разрешён", state)}
+                {option("no", "Заблокирован", state)}</select></label></div>
+                <label>Новый пароль<input type="password" name="password" autocomplete="new-password" minlength="10" maxlength="256">
+                <small>Оставьте поле пустым, чтобы сохранить текущий пароль.</small></label>
+                <small>Смена пароля или блокировка отзовёт ключ агента. Задачи и отчёты сохранятся.</small>
                 <button class="button">Сохранить</button></form></details>'''
-            rows += f'''<li><div class="line">{person(member["name"])}<span class="meta">{login} · {role}</span>
-            <a href="/reports?login={login}">Отчёт</a></div>{form}</li>'''
+            own = " · Вы" if login == page.login else ""
+            rows += f'''<li class="member-row"><div class="member-info">
+            <div class="member-name">{person(member["name"])}<span class="meta">{login}{own}</span></div>
+            <span class="member-role">{role}</span>{access}
+            <a href="/reports?login={login}" aria-label="Отчёт · {login}">Отчёт</a></div>{edit}</li>'''
         if page.admin:
-            notice += f'''<details class="create"><summary>{icon("plus")}Добавить участника</summary>
+            notice += f'''<details class="create" name="member-edit"><summary>{icon("plus")}Добавить участника</summary>
             <form method="post" class="edit-form">{page.hidden}<input type="hidden" name="create" value="1">
-            <label>Имя и фамилия<input name="name" required maxlength="80"></label>
-            <div class="edit-grid"><label>Логин<input name="login" required maxlength="48" placeholder="ivan.petrov" autocomplete="off"></label>
-            <label>Пароль от 10 символов<input name="password" required type="password" minlength="10" maxlength="256" autocomplete="new-password"></label></div>
+            <div class="edit-grid"><label>Имя и фамилия<input name="name" required maxlength="80"></label>
+            <label>Логин<input name="login" required maxlength="48" placeholder="ivan.petrov" autocomplete="off"></label>
+            {roles(False)}<label>Пароль от 10 символов<input name="password" required type="password" autocomplete="new-password" minlength="10" maxlength="256"></label></div>
             <button class="button">Создать учётную запись</button></form></details>'''
-        return page.render("team", "Команда", notice + f'<ul class="plain directory">{rows}</ul>')
+        style = " can-edit" if page.admin else ""
+        return page.render("team", "Команда", notice + f'<ul class="plain directory{style}">{rows}</ul>')
 
     async def _agents(self, request):
         page = request[PAGE]
@@ -108,18 +133,46 @@ class TeamRoutes:
 
     async def _account(self, request):
         page = request[PAGE]
-        notice = ""
+        notice = error = ""
         if request.method == "POST":
-            token = self._team.rotate_token(page.login, "revoke" in await request.post())
-            notice = (message("Скопируйте ключ сейчас. Повторно он не отображается.") +
-                      f'<input aria-label="Ключ агента" readonly value="{token}">') if token else message("Ключ отозван.")
-        return page.render("", "Профиль", f'''<p>{person(page.members[page.login]["name"])} · {page.login}</p>
-        {action("/agents", "Настроить агента", "agents", True)}
-        <section class="guide"><h2>Отправка из рабочей сети</h2>
-        <p>Для отправки готового отчёта задайте в окружении агента <code>FLOWCI_URL</code> и <code>FLOWCI_WORK_TOKEN</code>. Держите ключ вне проекта.</p>
-        <p>Ключ позволяет добавлять ваши результаты и документацию. Новый ключ заменит предыдущий.</p>
-        {notice}<form method="post" class="actions">{page.hidden}<button class="button">Выпустить новый ключ</button>
-        <button class="button secondary" name="revoke">Отозвать ключ</button></form></section>''')
+            data = await request.post()
+            if data.get("action") == "password":
+                try:
+                    async with self._auth_limit:
+                        await asyncio.to_thread(self._team.change_password, page.login,
+                            data.get("current", ""), data.get("new", ""), data.get("confirmation", ""))
+                except ValueError as exc:
+                    error = message(str(exc), error=True)
+                else:
+                    return page.render("", "Пароль изменён",
+                        message("Войдите с новым паролем. Прежний ключ агента отозван.") +
+                        action("/account", "Войти в профиль", "arrow"))
+            elif "issue" in data or "revoke" in data:
+                token = self._team.rotate_token(page.login, "revoke" in data)
+                notice = (message("Скопируйте ключ сейчас. Повторно он не отображается.") +
+                          f'<input aria-label="Ключ агента" readonly value="{token}">') if token else message("Ключ отозван.")
+            else:
+                raise web.HTTPBadRequest()
+        role = "Администратор" if page.admin else "Участник"
+        return page.render("", "Профиль", f'''<div class="profile">
+        <div class="profile-id">{person(page.members[page.login]["name"])}
+        <span class="member-role">{page.login} · {role}</span></div>
+        <section><h2>Смена пароля</h2>{error}
+        <form class="edit-form password-form" method="post">
+        {page.hidden}<input type="hidden" name="action" value="password">
+        <input type="hidden" autocomplete="username" name="username" value="{page.login}">
+        <label>Текущий пароль<input name="current" type="password" autocomplete="current-password" required></label>
+        <div class="edit-grid"><label>Новый пароль<input type="password" name="new" autocomplete="new-password" required minlength="10" maxlength="256"></label>
+        <label>Повторите новый пароль<input type="password" name="confirmation" autocomplete="new-password" required minlength="10" maxlength="256"></label></div>
+        <small>От 10 до 256 символов. После смены пароля потребуется войти заново. Ключ агента перестанет действовать.</small>
+        <label class="check" hidden><input type="checkbox" id="show-passwords">Показать пароли</label>
+        <button class="button">Сменить пароль</button></form></section>
+        <section><h2>Ключ агента</h2>
+        <p>Для отправки отчётов из рабочей сети задайте <code>FLOWCI_URL</code> и <code>FLOWCI_WORK_TOKEN</code> в окружении агента. Храните ключ вне проекта.</p>
+        <p>Новый ключ заменит предыдущий.</p>
+        {notice}<form method="post" class="actions">{page.hidden}<button name="issue" class="button secondary">Выпустить новый ключ</button>
+        <button class="button secondary" name="revoke">Отозвать ключ</button></form></section></div>''',
+        action=action("/agents", "Настроить агента", "agents", True), status=422 if error else 200)
 
     async def _projects(self, request):
         page = request[PAGE]

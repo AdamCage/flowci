@@ -200,3 +200,18 @@ if (platform) {
   platform.addEventListener('change', showFile);
   showFile();
 }
+
+const showPasswords = select('#show-passwords');
+if (showPasswords) {
+  const inputs = showPasswords.form.querySelectorAll('input[type=password]');
+  showPasswords.closest('label').hidden = false;
+  showPasswords.addEventListener('change', () => {
+    for (const input of inputs) input.type = showPasswords.checked ? 'text' : 'password';
+  });
+  const hidePasswords = () => {
+    showPasswords.checked = false;
+    for (const input of inputs) input.type = 'password';
+  };
+  showPasswords.form.addEventListener('submit', hidePasswords);
+  window.addEventListener('pagehide', hidePasswords);
+}

@@ -3,7 +3,6 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 base=$PWD
-export PATH="$PATH:$HOME/.local/bin:$HOME/.cargo/bin"
 dest=/opt/flowci
 service=/etc/systemd/system/flowci.service
 error() { echo "FlowCI — $*" >&2; exit 1; }
@@ -11,19 +10,21 @@ error() { echo "FlowCI — $*" >&2; exit 1; }
 [[ ! -e $dest && ! -L $dest && ! -e $service && ! -e /var/lib/flowci ]] || error 'Установка отменена. Каталог или служба FlowCI уже существует. Данные не изменены.'
 [[ -d /run/systemd/system ]] || error 'Для автозапуска нужен сервер с systemd.'
 if [[ ${1:-} != --system ]]; then
-    command -v uv >/dev/null || error 'Не найден uv. Проверьте PATH или ~/.local/bin.'
-    echo 'Проверяю комплект и устанавливаю зависимости через uv'
+    [[ $# == 0 || ( $# == 1 && $1 == --nexus ) ]] || error 'Для автономной установки запустите bash install.sh без параметров.'
+    echo 'Проверяю файлы установщика'
     sha256sum --check --quiet SHA256SUMS
     tar xzf python.tar.gz
     mv python runtime
-    args=(--offline --no-index --find-links "$base/wheels")
+    uv=("$base/tools/uv")
+    args=()
     if [[ ${1:-} == --nexus ]]; then
         echo 'Использую настройки uv текущего пользователя.'
-        args=()
-    elif [[ $# != 0 ]]; then
-        error 'Поддерживается только параметр --nexus.'
+    else
+        echo 'Устанавливаю пакеты из архива без доступа к сети'
+        uv=(env -i PATH="$PATH" HOME="$base" "$base/tools/uv" --no-config --offline --no-python-downloads)
+        args=(--no-index --find-links "$base/wheels")
     fi
-    uv pip install --no-cache --python "$base/runtime/bin/python3.12" --target "$base/vendor" --only-binary :all: --require-hashes "${args[@]}" -r requirements.lock
+    "${uv[@]}" pip install --no-cache --python "$base/runtime/bin/python3.12" --target "$base/vendor" --only-binary :all: --require-hashes "${args[@]}" -r requirements.lock
     PYTHONPATH="$base/src:$base/vendor" runtime/bin/python3.12 -B check.py preflight
     if [[ $EUID -eq 0 ]]; then
         exec bash "$base/install.sh" --system

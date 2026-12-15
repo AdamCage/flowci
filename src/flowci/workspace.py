@@ -29,8 +29,9 @@ def digest(text: str) -> str:
 
 
 class Workspace:
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, bootstrap_password: str = ""):
         self.path = path
+        self._bootstrap = bootstrap_password.encode()
         with self.connection() as db:
             db.executescript("""
             CREATE TABLE IF NOT EXISTS members(
@@ -52,6 +53,11 @@ class Workspace:
             CREATE INDEX IF NOT EXISTS work_project ON worklogs(project, day);
             CREATE INDEX IF NOT EXISTS work_task ON worklogs(task);
             """)
+        # Older installations have only the built-in administrator.
+        with self.connection(True) as db:
+            if "admin" not in {row["name"] for row in db.execute("PRAGMA table_info(members)")}:
+                db.execute("ALTER TABLE members ADD COLUMN admin INTEGER NOT NULL DEFAULT 0")
+            db.execute("UPDATE members SET admin=1 WHERE login='flowci' AND admin=0")
 
     @contextmanager
     def connection(self, write=False):
@@ -71,7 +77,7 @@ class Workspace:
             return [dict(row) for row in db.execute(sql, args)]
 
     def members(self):
-        return {r["login"]: r for r in self.rows("SELECT login,name,active FROM members ORDER BY name")}
+        return {r["login"]: r for r in self.rows("SELECT login,name,active,admin FROM members ORDER BY name")}
 
     def projects(self):
         return {r["name"]: r for r in self.rows("SELECT * FROM systems ORDER BY id")}
@@ -90,26 +96,50 @@ class Workspace:
                     raise ValueError("Описание изменилось. Откройте страницу заново и сравните версии.")
                 db.execute("UPDATE systems SET overview=? WHERE name=?", (overview, name))
 
-    def authenticate(self, login, password):
-        rows = self.rows("SELECT password FROM members WHERE login=? AND active=1", login)
-        if not rows or not rows[0]["password"] or not 10 <= len(password) <= 256:
+    def _matches(self, login, password, stored):
+        if login == "flowci" and stored is None:
+            return bool(self._bootstrap) and hmac.compare_digest(self._bootstrap, password.encode())
+        if not stored or not 10 <= len(password) <= 256:
             return False
-        stored = rows[0]["password"]
         return hmac.compare_digest(stored, password_hash(password, stored.split(":")[0]))
 
-    def save_member(self, login, name, password, active=True, *, create=False):
+    def authenticate(self, login, password):
+        rows = self.rows("SELECT password FROM members WHERE login=? AND active=1", login)
+        return bool(rows) and self._matches(login, password, rows[0]["password"])
+
+    def change_password(self, login, current, new, confirmation):
+        rows = self.rows("SELECT password FROM members WHERE login=? AND active=1", login)
+        if not rows or not self._matches(login, current, rows[0]["password"]):
+            raise ValueError("Неверный текущий пароль. Попробуйте ещё раз.")
+        if new != confirmation:
+            raise ValueError("Новые пароли не совпадают. Введите их ещё раз.")
+        if new == current:
+            raise ValueError("Новый пароль должен отличаться от текущего.")
+        hashed = password_hash(new)
+        with self.connection(True) as db:
+            changed = db.execute("""UPDATE members SET password=?, token=NULL
+                WHERE login=? AND active=1 AND password IS ?""", (hashed, login, rows[0]["password"]))
+            if not changed.rowcount:
+                raise ValueError("Данные учётной записи изменились. Войдите заново.")
+
+    def save_member(self, login, name, password, active=True, *, create=False, admin=False, actor="flowci"):
         if not re.fullmatch(LOGIN, login) or login == "flowci" or not name or len(name) > 80:
             raise ValueError("Проверьте имя и логин. Используйте строчные латинские буквы и цифры.")
         hashed = password_hash(password) if password or create else None
         with self.connection(True) as db:
+            if login == actor or not db.execute(
+                "SELECT 1 FROM members WHERE login=? AND active=1 AND admin=1", (actor,)
+            ).fetchone():
+                raise PermissionError
             if create:
                 if db.execute("SELECT 1 FROM members WHERE login=?", (login,)).fetchone():
                     raise ValueError("Этот логин уже занят.")
-                db.execute("INSERT INTO members(login,name,password) VALUES(?,?,?)", (login, name, hashed))
+                db.execute("INSERT INTO members(login,name,password,admin) VALUES(?,?,?,?)",
+                           (login, name, hashed, admin))
             else:
-                changed = db.execute("""UPDATE members SET name=?, active=?, password=coalesce(?,password),
+                changed = db.execute("""UPDATE members SET name=?, active=?, admin=?, password=coalesce(?,password),
                     token=CASE WHEN ? OR NOT ? THEN NULL ELSE token END WHERE login=?""",
-                    (name, active, hashed, bool(hashed), active, login))
+                    (name, active, admin, hashed, bool(hashed), active, login))
                 if not changed.rowcount:
                     raise ValueError("Участник не найден.")
 

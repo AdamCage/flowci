@@ -429,3 +429,42 @@ html:not(.interactive) .density, .urgent { display: none; }
 .setup-steps li { padding-left: .35rem; margin-block: .8rem; }
 .setup-steps li::marker { color: var(--teal); font-weight: 700; }
 .guide form small { color: var(--muted); }
+
+/* Team directory and personal settings */
+.member-row { position: relative; }
+.member-info {
+  display: grid; align-items: center; gap: 1rem;
+  grid-template-columns: minmax(0, 1fr) 10rem 8rem auto;
+}
+.member-info .status { justify-self: start; }
+.member-info > a { display: inline-flex; min-height: 2.75rem; align-items: center; font-size: .91rem; }
+.member-name { min-width: 0; display: grid; gap: .125rem; }
+.member-name .meta { padding-left: 2.35rem; }
+.member-name .person, .profile-id .person { font-weight: 650; min-width: 0; }
+.member-role { color: var(--muted); font-size: .91rem; }
+.can-edit .member-info { padding-right: 9rem; }
+.member-edit summary { position: absolute; right: 1rem; top: 1.25rem; }
+.directory .member-edit { margin: 0; }
+.member-edit .edit-form { margin: 1rem 0 .5rem; border-top: 1px solid var(--line); padding-top: 1rem; }
+.member-row:has(details[open]) { box-shadow: inset 0 0 0 1px var(--teal); }
+.profile { max-width: 44rem; }
+.profile-id { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem 1rem; }
+.profile section { margin-top: 1.5rem; border-top: 1px solid var(--line); }
+.profile p:not(.notice), .password-form small, .member-edit small { color: var(--muted); }
+.profile input[readonly] { margin-bottom: 1rem; }
+.password-form { grid-template-columns: minmax(0,1fr); }
+.password-form .check { justify-self: start; cursor: pointer; min-height: 2rem; }
+.profile .edit-grid { align-items: stretch; }
+.profile .edit-grid label { grid-template-rows: 1fr auto; }
+@container (max-width: 52rem) {
+  .member-info { grid-template-columns: minmax(0, 1fr) auto; gap: .5rem 1rem; }
+  .member-name { grid-column: 1 / -1; }
+  .member-info .status { justify-self: end; }
+  .can-edit .member-info { padding-right: 0; }
+  .directory .member-edit { margin-top: -2.75rem; }
+  .member-info > a { position: relative; justify-self: start; }
+  .member-edit summary { position: static; display: flex; width: fit-content; margin-left: auto; }
+}
+@container (max-width: 22rem) {
+  .member-info .status { grid-column: 1 / -1; justify-self: start; }
+}

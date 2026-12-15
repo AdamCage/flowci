@@ -24,7 +24,9 @@ def preflight():
     assert resolve_timezone("Europe/Moscow")
     with socket.socket() as sock:
         try:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             sock.bind(("0.0.0.0", 8787))
+            sock.listen(1)
         except OSError:
             sys.exit("Порт 8787 занят или недоступен. Освободите его перед установкой.")
 
@@ -41,12 +43,14 @@ def configure():
 
 
 def ready():
-    password = dotenv_values(".env")["FLOWCI_WEB_PASSWORD"]
+    settings = dotenv_values(".env")
+    password = settings["FLOWCI_WEB_PASSWORD"]
+    port = settings.get("FLOWCI_INGEST_PORT") or "8787"
     auth = base64.b64encode(f"flowci:{password}".encode()).decode()
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     for _ in range(45):
         try:
-            url = "http://127.0.0.1:8787"
+            url = f"http://127.0.0.1:{port}"
             with opener.open(url + "/health", timeout=2) as response:
                 if json.load(response).get("ok") is not True:
                     raise ValueError()

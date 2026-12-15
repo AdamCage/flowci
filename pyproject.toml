@@ -1,6 +1,6 @@
 [project]
 name = "flowci"
-version = "0.3.0"
+version = "0.4.0"
 description = "FlowCI — задачи, результаты работы и база знаний команды"
 requires-python = ">=3.11"
 readme = "README.md"
