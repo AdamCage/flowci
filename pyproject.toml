@@ -1,6 +1,6 @@
 [project]
 name = "flowci"
-version = "0.2.0"
+version = "0.3.0"
 description = "FlowCI — задачи, результаты работы и база знаний команды"
 requires-python = ">=3.11"
 readme = "README.md"
@@ -15,4 +15,4 @@ asyncio_default_fixture_loop_scope = "function"
 where = ["src"]
 
 [tool.setuptools.package-data]
-flowci = ["webui.css", "webui.js", "fonts/*.woff2", "fonts/OFL-Manrope.txt"]
+flowci = ["webui.css", "webui.js", "skills/flowci-report/SKILL.md", "fonts/*.woff2", "fonts/OFL-Manrope.txt"]

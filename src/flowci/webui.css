@@ -394,10 +394,6 @@ html:not(.interactive) .density, .urgent { display: none; }
 .guide { max-width: 44rem; }
 .guide p { max-width: 66ch; color: var(--muted); }
 .guide h2:not(.status) { margin-top: 2.6rem; }
-.snippet { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem; background: white; padding: 1.2rem; border-block: 1px solid var(--line); }
-.snippet > :first-child { flex: 1 1 20rem; min-width: 0; overflow-wrap: anywhere; }
-.snippet code { font-size: .93rem; word-break: keep-all; text-wrap: pretty; }
-#settings + p { font-size: .9rem; }
 .evidence { margin: .25rem 0 0; }
 .evidence summary { min-height: 2rem; font-size: .86rem; }
 .evidence .document-text { margin: .75rem 0 1rem; color: var(--muted); }
@@ -429,3 +425,7 @@ html:not(.interactive) .density, .urgent { display: none; }
 .board .task-row[draggable=true]:hover { transform: translateY(-3px); }
 .intro :is(.task-row, .directory > li, .knowledge-list li) { animation: arrive .48s var(--ease) backwards; }
 .intro .page-heading, .intro .edit-form, .intro .guide { animation: arrive .4s var(--ease); }
+.setup-steps { padding-left: 1.5rem; max-width: 66ch; }
+.setup-steps li { padding-left: .35rem; margin-block: .8rem; }
+.setup-steps li::marker { color: var(--teal); font-weight: 700; }
+.guide form small { color: var(--muted); }

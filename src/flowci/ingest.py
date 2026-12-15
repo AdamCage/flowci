@@ -1,4 +1,4 @@
-"""Локальный приём событий task-sync. Слушает только 127.0.0.1."""
+"""Локальный приём событий task-sync. Сетевой доступ включается явно."""
 
 from __future__ import annotations
 
@@ -70,7 +70,7 @@ def create_app(
 async def start_ingest(
     agent: object, settings: Settings, *, configure_ui: Callable[[web.Application], None] | None = None
 ) -> web.AppRunner:
-    host = loopback_host(settings.flowci_ingest_host)
+    host = "0.0.0.0" if settings.flowci_lan else loopback_host(settings.flowci_ingest_host)
     app = create_app(agent, settings.flowci_ingest_token, configure_ui=configure_ui)
     runner = web.AppRunner(app, access_log=None)
     await runner.setup()

@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import asyncio
-import secrets
 import hmac
 import re
+import secrets
+import socket
 from datetime import datetime
 from hashlib import sha256
 from html import escape
@@ -33,7 +34,10 @@ class FlowCIWeb(TeamRoutes):
     def __init__(self, settings: Settings, tasks: TaskBackend, store: Store, bookstack: BookStack | None) -> None:
         self._password = settings.flowci_web_password.encode()
         self._team = Workspace(store.path)
-        self._hosts = {"127.0.0.1", "localhost", settings.flowci_web_host.lower()}
+        self._hosts = {"127.0.0.1", "localhost"}
+        self._hosts.update(h.strip().lower() for h in settings.flowci_web_host.split(",") if h.strip())
+        if settings.flowci_lan:
+            self._hosts.add(socket.gethostname().lower())
         self._edit_lock = asyncio.Lock()
         self._auth_limit = asyncio.Semaphore(3)
         self._csrf_key = secrets.token_bytes(32)
@@ -64,7 +68,9 @@ class FlowCIWeb(TeamRoutes):
         path = request.path
         if path in {"/health", "/v1/events", "/v1/worklogs"} or path.startswith("/assets/"):
             return await handler(request)
-        if request.host.partition(":")[0].lower() not in self._hosts:
+        host = request.host.partition(":")[0].lower()
+        local_ip = request.transport.get_extra_info("sockname")[0] if request.transport else None
+        if host not in self._hosts and host != local_ip:
             raise web.HTTPForbidden()
         try:
             identity = BasicAuth.decode(request.headers.get("Authorization", ""), encoding="utf-8")

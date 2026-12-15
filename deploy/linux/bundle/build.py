@@ -1,0 +1,61 @@
+"""Build the Linux x86_64 distribution from downloaded artifacts, with no pilot data."""
+
+import hashlib
+from pathlib import Path
+from email import message_from_bytes
+import shutil
+import tarfile
+import tempfile
+from zipfile import ZipFile
+
+ROOT = Path(__file__).resolve().parents[3]
+CACHE = ROOT / "data/linux-build"
+OUT = ROOT / "dist/flowci-linux-x86_64.tar.gz"
+
+
+def sha(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def build(bundle):
+    runtime = CACHE / "python.tar.gz"
+    windows = ROOT / "data/flowci-windows-python.zip"
+    assert sha(runtime) == "cd332a11067f6b347839bc5f88a350b0bc00437a1e1db7629d66e03a7d4fba56"
+    assert sha(windows) == "52b9775fe08eb7344068fb2ea161482cd78fdccbbe921603271cd60aaaec5964"
+    bundle.mkdir()
+    shutil.copyfile(runtime, bundle / "python.tar.gz")
+    for item in ["README.md", "CHANGELOG.md", ".env.example", "pyproject.toml", "requirements.txt", "PRODUCT.md", "DESIGN.md"]:
+        shutil.copyfile(ROOT / item, bundle / item)
+    for folder in ["src", "tests", "deploy", ".cursor", "scripts"]:
+        shutil.copytree(ROOT / folder, bundle / folder, ignore=shutil.ignore_patterns(
+            "__pycache__", "*.pyc", ".DS_Store", "plans", "*.log"))
+    for name in ["check.py", "install.sh", "INSTALL.md"]:
+        shutil.copyfile(Path(__file__).parent / name, bundle / name)
+    cmd = (bundle / "INSTALL.md").read_text().split("```bash\n")[1].split("```")[0]
+    (bundle / "SSH.txt").write_text(cmd)
+    unit = (ROOT / "deploy/linux/flowci.service").read_text()
+    unit = unit.replace(" flowci-vikunja.service", "").replace(".venv/bin/python", "runtime/bin/python3.12")
+    unit = unit.replace("flowci/src PYTHONUNBUFFERED", "flowci/src:/opt/flowci/vendor PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED")
+    (bundle / "flowci.service").write_text(unit)
+    (bundle / "data").mkdir()
+    shutil.copyfile(windows, bundle / "data" / windows.name)
+    (bundle / "wheels").mkdir()
+    deps = []
+    for path in sorted((CACHE / "wheels").glob("*.whl")):
+        with ZipFile(path) as wheel:
+            data = message_from_bytes(wheel.read(next(n for n in wheel.namelist() if n.endswith(".dist-info/METADATA"))))
+        deps.append(f"{data['Name']}=={data['Version']} --hash=sha256:{sha(path)}\n")
+        shutil.copyfile(path, bundle / "wheels" / path.name)
+    (bundle / "requirements.lock").write_text("".join(deps))
+    (bundle / "SHA256SUMS").write_text("".join(f"{sha(p)}  {p.relative_to(bundle)}\n"
+        for p in sorted(bundle.rglob("*")) if p.is_file() and not p.is_symlink()))
+
+
+if __name__ == "__main__":
+    OUT.parent.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        bundle = Path(tmp) / "flowci"
+        build(bundle)
+        with tarfile.open(OUT, "w:gz", compresslevel=5) as tar:
+            tar.add(bundle, arcname="flowci")
+    print(sha(OUT), OUT)

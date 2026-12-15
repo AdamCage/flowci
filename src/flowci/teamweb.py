@@ -11,6 +11,7 @@ from uuid import uuid4
 
 from aiohttp import web
 
+from flowci import installer
 from flowci.bookstack import BookStackError
 from flowci.components import PAGE, SOURCES, action, duration, icon, marker, message, person, url
 from flowci.tasks import TaskError
@@ -93,34 +94,17 @@ class TeamRoutes:
 
     async def _agents(self, request):
         page = request[PAGE]
-        return page.render("agents", "Агенты ИИ", f'''
-        <section class="guide">
-        <p>Хук ведёт локальный журнал работы. Когда понадобится отчёт, попросите агента в чате собрать результаты за день.</p>
-        <h2>1. Скачайте клиент</h2>
-        <p>Сохраните файл в корне рабочего проекта. Нужен Python 3.11 или новее.</p>
-        <a class="button" download href="/worklog.py">{icon("file")}Скачать worklog.py</a>
-        <h2>2. Подключите проект</h2>
-        <div class="edit-grid" id="settings" data-login="{page.login}">
-        <label>Агент<select id="client"><option value="codex">Codex</option><option value="cursor">Cursor</option>
-        <option value="opencode">OpenCode</option><option value="all">Все три</option></select></label>
-        <label>Проект<select id="system">{page.project_options("")}</select></label>
-        <label>Описание результата<select id="style"><option value="full">Подробное</option><option value="brief">Краткое</option></select></label>
-        <label>Система<select id="platform"><option value="python3">macOS или Linux</option><option value="py -3">Windows · PowerShell</option></select></label>
-        </div>
-        <p id="format-hint">В отчёте будут цель, изменения, результат для команды, проверки и оставшиеся вопросы.</p>
-        <p>Выполните команду в терминале из корня проекта. Логин FlowCI <strong>{page.login}</strong>.</p>
-        <div class="snippet"><code id="command"></code><button class="button secondary" data-copy="command">Скопировать</button></div>
-        <noscript>Включите JavaScript для сборки команды или выполните <code>python3 worklog.py setup --help</code>.</noscript>
-        <p>Команда обновит AGENTS.md и добавит хук в настройки проекта. Откройте новую сессию. Если редактор попросит проверить хук, просмотрите команду и подтвердите её.</p>
-        <details><summary>Что запишет хук и как это проверить</summary>
-        <p>В журнал попадают время события, тип действия и хеш идентификатора сессии. Код, команды и переписка в журнал не попадают. Агент по инструкции сохраняет факты и оценку активных минут. Для этого ему нужен доступ к запуску клиента.</p>
-        <p>После первого ответа проверьте журнал командой <code id="journal">python3 worklog.py journal</code>. Пустой журнал означает, что пока нет событий или заметок за сегодня. Проверьте разрешения редактора и корневую папку проекта.</p></details>
-        <h2>3. Запросите результат в чате</h2>
-        <div class="snippet"><span id="prompt">Собери результаты за сегодня для FlowCI. Покажи отчёт по задачам и подготовь файл для импорта.</span>
-        <button class="button secondary" data-copy="prompt">Скопировать</button></div>
-        <p>В файл попадут все готовые записи за день по вашему логину. Перенесите JSON в сеть компании и <a href="/import">проверьте файл</a> перед импортом.
-        Для отправки из рабочей сети можно подключить <a href="/account">личный ключ</a>.</p>
-        </section>''')
+        if "offline" in request.query:
+            project = request.query.get("project", "")
+            if project not in page.projects:
+                return page.missing("projects", "Проект не найден.")
+            platform = request.query.get("platform", "windows")
+            body = await asyncio.to_thread(installer.package, page.login, project, request.query.get("agent", "codex"),
+                                           request.query.get("style", "full"), platform)
+            return web.Response(body=body, content_type="application/zip", headers={
+                "Content-Disposition": f'attachment; filename="FlowCI-setup-{platform}.zip"',
+                "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
+        return page.render("agents", "Агенты ИИ", installer.panel(page.login, page.project_options("")))
 
     async def _account(self, request):
         page = request[PAGE]
@@ -223,9 +207,8 @@ class TeamRoutes:
             <input type="file" name="file" accept=".json,application/json" required></label>
             <button class="button">Проверить файл</button></form>
             <section class="guide"><h2>Где взять файл</h2>
-            <p>Один раз <a href="/agents">настройте хук</a> для Cursor, Codex или OpenCode.
-            Попросите в чате «Подготовь файл для FlowCI за сегодня». Перенесите его в сеть компании. Повторы будут пропущены.</p>
-            <a href="/worklog.py" download>Скачать worklog.py</a></section>''', status=status)
+            <p>Один раз <a href="/agents">подключите папку проекта</a> к Cursor, Codex или OpenCode.
+            Попросите агента подвести итоги за день. В чате появится файл или ссылка на него. Повторы при импорте будут пропущены.</p></section>''', status=status)
 
     def result_form(self, page, task):
         logs = self._team.logs(task=task.id)

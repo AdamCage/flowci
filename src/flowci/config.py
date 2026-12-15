@@ -98,6 +98,7 @@ class Settings:
     flowci_web_password: str = ""
     flowci_web_host: str = "localhost"
     flowci_task_backend: str = "auto"
+    flowci_lan: bool = False
 
     @property
     def task_backend(self) -> str:
@@ -139,7 +140,7 @@ class Settings:
             "vikunja_token_set": bool(self.vikunja_token),
             "vikunja_project_id": self.vikunja_project_id,
             "ingest_token_set": bool(self.flowci_ingest_token),
-            "ingest_host": "127.0.0.1",
+            "ingest_host": "0.0.0.0" if self.flowci_lan else "127.0.0.1",
             "ingest_port": self.flowci_ingest_port,
             "timezone": self.flowci_timezone,
             "morning_hour": self.flowci_morning_hour,
@@ -176,6 +177,7 @@ def load_settings() -> Settings:
         vikunja_project_id=project_id,
         flowci_ingest_token=_raw("FLOWCI_INGEST_TOKEN"),
         flowci_ingest_host=host,
+        flowci_lan=_raw("FLOWCI_LAN") == "1",
         flowci_ingest_port=port,
         flowci_timezone=_raw("FLOWCI_TIMEZONE", "Europe/Moscow") or "Europe/Moscow",
         flowci_morning_hour=morning,

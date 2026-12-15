@@ -218,7 +218,8 @@ async def test_hook_to_report(webapp, tmp_path):
     assert (await client.get("/agents")).status == 401
     assert (await client.get("/worklog.py")).status == 401
     page = await (await client.get("/agents", headers=MEMBER)).text()
-    assert 'href="/worklog.py"' in page and 'data-login="ira"' in page
+    assert 'data-login="ira"' in page and "Скачать установщик" in page
+    assert "Для существующих интеграций" not in page and "showDirectoryPicker" not in page
     root = tmp_path / "Проект с пробелами"
     root.mkdir()
     script = root / "worklog.py"
@@ -276,3 +277,76 @@ async def test_hook_to_report(webapp, tmp_path):
     note2 = await run("note", "--source", "codex", "--minutes", "3", "--facts", "Проверка")
     assert (await run("finish", "--id", note2["id"], "--result", "Итог", "--checks", "Тест"))["ok"]
     assert len(ui._team.logs()) == 1
+
+
+async def test_offline_installer_and_project_chat_export(webapp, tmp_path):
+    from io import BytesIO
+    from zipfile import ZipFile
+
+    client, ui, _ = webapp
+    ui._team.save_member("ira", "Ирина", "member-password", create=True)
+    name = 'API "v2" <script>'
+    ui._team.save_project(name, "")
+    request = dict(project=name, offline="1", agent="all", style="brief", platform="mac")
+    assert (await client.get("/agents", params=request)).status == 401
+    assert (await client.get("/agents?project=missing&offline=1", headers=MEMBER)).status == 404
+    assert (await client.get("/agents", params=request | {"platform":"invalid"}, headers=MEMBER)).status == 422
+    response = await client.get("/agents", params=request, headers=MEMBER)
+    assert response.status == 200 and "attachment" in response.headers["Content-Disposition"]
+    assert response.content_type == "application/zip"
+    with ZipFile(BytesIO(await response.read())) as archive:
+        assert archive.getinfo("FlowCI-setup/FlowCI.command").external_attr >> 16 & 0o111
+        assert b"member-password" not in archive.read("FlowCI-setup/profile.json")
+        archive.extractall(tmp_path)
+    root = tmp_path / "Проект с пробелами"
+    (root / ".cursor").mkdir(parents=True)
+    (root / "AGENTS.md").write_text("Правила проекта", encoding="utf-8")
+    (root / ".cursor/hooks.json").write_text('{"hooks":{"stop":[{"command":"existing"}]}}')
+    setup = tmp_path / "FlowCI-setup"
+    local = root / ".flowci/local"
+    install = """import json, sys, install
+from pathlib import Path
+profile=json.loads(Path("profile.json").read_text(encoding="utf-8"))
+root=Path(sys.argv[1]).resolve()
+install.apply(install.plan(root,profile))
+assert not install.plan(root,profile)
+"""
+    subprocess.run([sys.executable, "-c", install, str(root)], cwd=setup, check=True)
+    assert (root / "AGENTS.md").read_text(encoding="utf-8").startswith("Правила проекта")
+    assert "export --chat" in (root / ".agents/skills/flowci-report/SKILL.md").read_text(encoding="utf-8")
+    assert json.loads((local / "settings.json").read_text(encoding="utf-8"))["project"] == name
+    assert json.loads((root / ".cursor/hooks.json").read_text())["hooks"]["stop"][0]["command"] == "existing"
+    assert (root / ".codex/hooks.json").is_file() and (root / ".opencode/plugins/flowci.js").is_file()
+    env = dict(PATH=os.environ["PATH"], HOME=str(tmp_path), USERPROFILE=str(tmp_path))
+
+    async def execute(*args, expected=0, payload=""):
+        proc = await asyncio.to_thread(subprocess.run, [sys.executable, ".flowci/local/worklog.py", "--json", *args],
+                                       cwd=root, env=env, input=payload, text=True, capture_output=True)
+        assert proc.returncode == expected, proc.stderr + proc.stdout
+        return json.loads(proc.stdout)
+
+    await execute("hook", "--source", "codex", payload='{"session_id":"local","tool_name":"apply_patch"}')
+    assert (await execute("journal"))["sessions"][0]["counts"] == {"edit": 1}
+    await execute("add", "--project", "FlowCI", "--minutes", "45", "--result", "Other project", "--source", "cursor")
+    await execute("export", "--chat", expected=1)
+    note = await execute("note", "--minutes", "17", "--facts", "private draft", "--source", "codex")
+    await execute("export", "--chat", expected=1)
+    await execute("finish", "--id", note["id"], "--result", "Изменения", "--checks", "Проверка")
+    report = await execute("export", "--chat")
+    assert report["count"] == 1 and report["minutes"] == 17 and report["project"] == name
+    assert report == await execute("export", "--chat")
+    path = Path(report["file"])
+    assert path.is_absolute() and path.parent == root.resolve() / ".flowci/exports"
+    raw = path.read_bytes()
+    assert b"private draft" not in raw and b"Other project" not in raw
+    assert worklog.unpack(raw, "ira")[0]["id"] == note["id"]
+    assert not ui._team.logs()
+    form = FormData()
+    form.add_field("csrf", await csrf(client, "/import", MEMBER))
+    form.add_field("file", raw, filename=path.name)
+    preview = await client.post("/import", headers=MEMBER, data=form)
+    assert "17 мин" in await preview.text() and not ui._team.logs()
+    await execute("add", "--project", name, "--minutes", "8", "--result", "Готово", "--source", "cursor")
+    new = await execute("export", "--chat")
+    assert new["file"] != report["file"] and new["minutes"] == 25 and path.read_bytes() == raw
+    await execute("--login", "flowci", "export", "--chat", expected=1)

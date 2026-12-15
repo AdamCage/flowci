@@ -73,6 +73,7 @@ if (drop) {
   });
 }
 document.addEventListener('submit', event => {
+  if (event.submitter?.name === "offline") return;
   if (event.target.getAttribute('aria-busy')) event.preventDefault();
   else event.target.setAttribute('aria-busy', 'true');
 });
@@ -191,38 +192,11 @@ if ('onpagereveal' in window) {
   });
 } else enter();
 
-const settings = select('#settings');
-if (settings) {
-  function configure() {
-    const windows = select('#platform').value === 'py -3';
-    const name = select('#system').value;
-    const project = windows ? name.replace(/['‘’‚‛]/g, quote => quote + quote) : name.replaceAll("'", "'\\''");
-    const agent = select('#client').value;
-    const style = select('#style').value;
-    const python = select('#platform').value;
-    select('#command').textContent = python + ' worklog.py --login ' + settings.dataset.login +
-      " setup --agent " + agent + " --project='" + project + "' --style " + style;
-    select('#journal').textContent = python + ' worklog.py journal';
-    select('#format-hint').textContent = style === 'brief'
-      ? 'В отчёте будут итог для команды и результат проверки.'
-      : 'В отчёте будут цель, изменения, результат для команды, проверки и оставшиеся вопросы.';
-  }
-  settings.addEventListener('change', configure);
-  configure();
-  for (const button of document.querySelectorAll('[data-copy]')) {
-    button.addEventListener('click', async () => {
-      const field = document.getElementById(button.dataset.copy);
-      try {
-        await navigator.clipboard.writeText(field.textContent);
-        button.textContent = 'Скопировано';
-      } catch {
-        const range = document.createRange();
-        range.selectNodeContents(field);
-        getSelection().removeAllRanges();
-        getSelection().addRange(range);
-        button.textContent = 'Скопируйте выделенное';
-      }
-      setTimeout(() => { button.textContent = 'Скопировать'; }, 2400);
-    });
-  }
+const platform = select('#platform');
+if (platform) {
+  platform.value = /Mac/i.test(navigator.platform) ? 'mac' : /Linux/i.test(navigator.platform) ? 'linux' : 'windows';
+  const launchers = {windows:'FlowCI.cmd', mac:'FlowCI.command', linux:'FlowCI.sh'};
+  const showFile = () => { select('#launcher').textContent = launchers[platform.value]; };
+  platform.addEventListener('change', showFile);
+  showFile();
 }

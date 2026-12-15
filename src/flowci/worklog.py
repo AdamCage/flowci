@@ -97,10 +97,9 @@ def send(raw):
     token = os.environ.get("FLOWCI_WORK_TOKEN")
     root = os.environ.get("FLOWCI_URL", "").rstrip("/")
     url = urllib.parse.urlsplit(root)
-    if not token or not url.hostname or url.username or url.query or url.fragment or not (
-        url.scheme == "https" or (url.scheme == "http" and url.hostname in ("localhost", "127.0.0.1"))
-    ):
-        raise ValueError("Задайте FLOWCI_WORK_TOKEN и FLOWCI_URL (HTTPS или локальный HTTP).")
+    if (not token or not url.hostname or url.username or url.query or url.fragment
+            or url.scheme not in ("https", "http")):
+        raise ValueError("Задайте FLOWCI_WORK_TOKEN и FLOWCI_URL (HTTPS или HTTP в изолированной сети).")
     request = urllib.request.Request(root + "/v1/worklogs", data=raw, headers={
         "Authorization": "Bearer " + token, "Content-Type": "application/json",
     })
@@ -151,10 +150,12 @@ def install():
 
 
 AGENTS = SOURCES[:3]
-ROOT = Path(__file__).resolve().parent
+SCRIPT_DIR = Path(__file__).resolve().parent
+PORTABLE = SCRIPT_DIR.name == "local" and SCRIPT_DIR.parent.name == ".flowci"
+ROOT = SCRIPT_DIR.parent.parent if PORTABLE else SCRIPT_DIR
 CLIENT = Path.home() / ".flowci" / "clients" / hashlib.sha256(os.fsencode(ROOT)).hexdigest()
-PROFILE = CLIENT / "settings.json"
-RULES = """
+PROFILE = (SCRIPT_DIR if PORTABLE else CLIENT) / "settings.json"
+OLD_RULES = """
 <!-- flowci-worklog:start -->
 ## Результаты работы FlowCI
 
@@ -182,6 +183,28 @@ RULES = """
    Не закрывай задачи автоматически.
 <!-- flowci-worklog:end -->
 """
+
+RULES = OLD_RULES.split("3. По запросу файла")[0] + """3. По запросу итогов работы выполни `export --chat`. Приложи готовый файл в этот чат.
+   Если вложения недоступны, дай Markdown-ссылку на абсолютный путь из file.
+   Не проси пользователя вводить команды. Для другого дня добавляй --date ГГГГ-ММ-ДД ко всем вызовам.
+   Проверяй поле ok. Не включай секреты, исходники, переписку и данные окружения.
+   Только по прямой просьбе отправить в FlowCI выполни sync (все проекты логина за день).
+   Не закрывай задачи автоматически.
+<!-- flowci-worklog:end -->
+"""
+
+PROJECT_RULES = """<!-- flowci-worklog:start -->
+## Результаты работы FlowCI
+
+Если установлен .flowci/local/worklog.py, после существенной работы перед ответом
+сохрани локальные факты и оценку новых активных минут отдельно по каждой задаче.
+Используй `python3 .flowci/local/worklog.py --json note --source codex --minutes N --facts "Цель, изменения, проверки и открытые вопросы"`
+из корня проекта (Windows — py -3). Подставь фактический источник cursor, codex или opencode.
+Добавляй --task ID только для известной задачи FlowCI. Не учитывай ожидание, повторы и подготовку отчёта.
+Исключи секреты, код и переписку. Ничего не публикуй автоматически.
+По просьбе об итогах работы за день используй навык flowci-report
+из .agents/skills/flowci-report/SKILL.md и верни файл в этот чат.
+<!-- flowci-worklog:end -->"""
 
 PLUGIN = """// FlowCI worklog
 import { execFile } from "node:child_process";
@@ -213,12 +236,12 @@ def pretty(data):
     return json.dumps(data, ensure_ascii=False, indent=2) + "\n"
 
 
-def hook_config(text, source):
+def hook_config(text, source, command=None):
     config = json.loads(text or "{}")
     if not isinstance(config, dict) or not isinstance(config.setdefault("hooks", {}), dict):
         raise ValueError(f"Проверьте hooks.json для {source}.")
     parts = [sys.executable, str(ROOT / "worklog.py"), "hook", "--source", source]
-    command = subprocess.list2cmdline(parts) if os.name == "nt" else shlex.join(parts)
+    command = command or (subprocess.list2cmdline(parts) if os.name == "nt" else shlex.join(parts))
     if source == "cursor":
         config.setdefault("version", 1)
         events = ("postToolUse", "stop")
@@ -250,6 +273,8 @@ def configure(args):
 
     rules = ROOT / "AGENTS.md"
     text = read(rules)
+    if OLD_RULES in text:
+        text = changes[rules] = text.replace(OLD_RULES, RULES)
     if INSTRUCTIONS in text:
         text = text.replace(INSTRUCTIONS, "")
     if "<!-- flowci-worklog:start -->" in text:
@@ -292,7 +317,7 @@ def capture(source):
             "edit" if tool in ("edit", "write", "apply_patch", "multiedit", "strreplace") else
             "shell" if tool in ("shell", "bash", "exec_command") else "tool")
         folder = CLIENT / profile["login"]
-        folder.mkdir(exist_ok=True, mode=0o700)
+        folder.mkdir(parents=True, exist_ok=True, mode=0o700)
         record = dict(time=now.isoformat(timespec="seconds"), source=source, kind=kind,
                       session=hashlib.sha256(str(session).encode()).hexdigest()[:16], project=profile["project"])
         with (folder / f"{now.date()}.jsonl").open("a", encoding="utf-8") as file:
@@ -351,6 +376,30 @@ def filename(identifier):
     return hashlib.sha256(identifier.encode()).hexdigest() + ".json"
 
 
+def chat_export(raw, day):
+    """Reuse identical exports, preserve earlier versions and avoid repository files."""
+    folder = ROOT / ".flowci" / "exports"
+    if (ROOT / ".flowci").is_symlink() or folder.is_symlink():
+        raise ValueError("Папка экспорта не должна быть символической ссылкой.")
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    ignore = folder / ".gitignore"
+    if ignore.is_symlink() or (ignore.exists() and ignore.read_text(encoding="utf-8").strip().splitlines()[-1:] != ["*"]):
+        raise ValueError("Проверьте исключения Git в папке экспорта.")
+    if not ignore.exists():
+        with ignore.open("x", encoding="utf-8") as file:
+            file.write("*\n")
+    target = folder / f"flowci-{day}-{hashlib.sha256(raw).hexdigest()[:12]}.json"
+    try:
+        with target.open("xb") as file:
+            file.write(raw)
+    except FileExistsError:
+        if target.is_symlink() or target.read_bytes() != raw:
+            raise ValueError("Файл выгрузки изменён. Проверьте папку экспорта.")
+    if target.read_bytes() != raw:
+        raise ValueError("Не удалось проверить сохранённый файл.")
+    return target
+
+
 def run():
     parser = argparse.ArgumentParser(description="Результаты работы FlowCI")
     parser.add_argument("--login", help="Логин FlowCI")
@@ -388,7 +437,9 @@ def run():
         sub = commands.add_parser(name)
         sub.add_argument("--date", default=date.today().isoformat())
         if name == "export":
-            sub.add_argument("--output", type=Path)
+            mode = sub.add_mutually_exclusive_group()
+            mode.add_argument("--output", type=Path)
+            mode.add_argument("--chat", action="store_true", help="Подготовить файл этого проекта для чата")
     args = parser.parse_args()
     response = {}
     try:
@@ -405,7 +456,8 @@ def run():
             print(json.dumps(dict(ok=True, message=message), ensure_ascii=False) if args.json else message)
             return 0
         profile = settings()
-        if args.action in ("journal", "note", "finish"):
+        chat = args.action == "export" and args.chat
+        if args.action in ("journal", "note", "finish") or chat:
             if not profile:
                 raise ValueError("Сначала подключите проект командой setup в разделе «Агенты ИИ».")
             if args.login and args.login != profile["login"]:
@@ -455,14 +507,23 @@ def run():
                 message = "Запись принята FlowCI."
         else:
             items = [entry for path in sorted(folder.glob("*.json"), key=lambda p: p.stat().st_mtime_ns) for entry in unpack(path.read_bytes(), args.login)]
+            if chat:
+                items = [item for item in items if item["project"] == profile["project"] and item["date"] == day]
+                if any(note["result"] is None for note in journal(profile, day, folder)["notes"]):
+                    raise ValueError("Есть незавершённые заметки. Сначала подготовьте результаты по ним.")
             if not items:
-                if any((folder / "notes").glob("*.json")):
+                if not chat and any((folder / "notes").glob("*.json")):
                     raise ValueError("Есть только заметки. Попросите агента подготовить результаты для FlowCI.")
                 raise ValueError("За выбранный день нет записей.")
             raw = pack(args.login, items)
             if args.action == "sync":
                 response.update(send(raw))
                 message = f'Добавлено {response["added"]}, повторов {response["duplicates"]}.'
+            elif chat:
+                target = chat_export(raw, day)
+                response.update(file=str(target), count=len(items), date=day, project=profile["project"],
+                                minutes=sum(item["minutes"] for item in items))
+                message = f"Файл для чата готов. Записей — {len(items)}. Файл {target}"
             else:
                 target = args.output or Path(f"flowci-{day}.json")
                 if target.exists() and target.read_bytes() != raw:

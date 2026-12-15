@@ -25,3 +25,5 @@ __pycache__/
 # Keep the Markdown reviews public; retain their execution evidence locally.
 reviews/evidence/
 reviews/*-evidence/
+
+/dist/
