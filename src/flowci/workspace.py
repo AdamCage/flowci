@@ -31,6 +31,8 @@ def digest(text: str) -> str:
 class Workspace:
     def __init__(self, path: Path, bootstrap_password: str = ""):
         self.path = path
+        self.targets = set()
+        self.wake = None
         self._bootstrap = bootstrap_password.encode()
         with self.connection() as db:
             db.executescript("""
@@ -49,6 +51,8 @@ class Workspace:
                 day TEXT NOT NULL, minutes INTEGER NOT NULL, project TEXT NOT NULL REFERENCES systems(name),
                 task INTEGER, source TEXT NOT NULL, result TEXT NOT NULL, topic TEXT NOT NULL,
                 documentation TEXT NOT NULL, fingerprint TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS deliveries(
+                entry TEXT REFERENCES worklogs(id), target TEXT, PRIMARY KEY(entry,target));
             CREATE INDEX IF NOT EXISTS work_day ON worklogs(day, login);
             CREATE INDEX IF NOT EXISTS work_project ON worklogs(project, day);
             CREATE INDEX IF NOT EXISTS work_task ON worklogs(task);
@@ -185,15 +189,35 @@ class Workspace:
         if not check:
             db.execute("INSERT OR REPLACE INTO task_team VALUES(?,?,?,?)", (task, project, owner or None, parent))
 
-    def record(self, login, entries, task_ids, *, preview=False):
+    @staticmethod
+    def fingerprint(login, item):
+        return digest(json.dumps([login, item], sort_keys=True, ensure_ascii=False))
+
+    def fresh(self, login, entries):
+        pending, seen = [], {}
+        with self.connection() as db:
+            for entry in entries:
+                key = entry["id"]
+                existing = db.execute("SELECT fingerprint FROM worklogs WHERE id=?", (key,)).fetchone()
+                before = existing[0] if existing else seen.get(key)
+                after = self.fingerprint(login, entry)
+                if before and before != after:
+                    raise ValueError("Идентификатор совпал с другой записью. Проверьте содержимое файла.")
+                if not before:
+                    pending.append(entry)
+                    seen[key] = after
+        return pending, len(entries) - len(pending)
+
+    def record(self, login, entries, task_ids, *, preview=False, originals=None):
         """One transaction for a whole batch. A conflicting retry never changes history."""
         added, duplicates = [], 0
         with self.connection(True) as db:
             if not db.execute("SELECT 1 FROM members WHERE login=? AND active=1", (login,)).fetchone():
                 raise ValueError("Учётная запись отключена.")
             projects = {row[0].casefold(): row[0] for row in db.execute("SELECT name FROM systems")}
-            for item in entries:
-                fingerprint = digest(json.dumps([login, item], sort_keys=True, ensure_ascii=False))
+            created = {}
+            for i, item in enumerate(entries):
+                fingerprint = self.fingerprint(login, originals[i] if originals is not None else item)
                 existing = db.execute("SELECT fingerprint FROM worklogs WHERE id=?", (item["id"],)).fetchone()
                 if existing:
                     if existing[0] != fingerprint:
@@ -202,9 +226,28 @@ class Workspace:
                     continue
                 task = item["task_id"]
                 project = projects.get(item["project"].casefold()) if item["project"] else None
+                if item["project"] and not project and originals is not None:
+                    project = item["project"]
+                    db.execute("INSERT INTO systems(name) VALUES(?)", (project,))
+                    projects[project.casefold()] = project
                 if item["project"] and not project:
                     raise ValueError(f'Создайте проект «{item["project"]}» или исправьте название.')
+                if originals is not None and item.get("_create"):
+                    from flowci.routing import normalized
+                    from flowci.formatting import STATUS_TODO
+                    title = item["_create"]
+                    key = (project, normalized(title))
+                    if key not in created:
+                        cursor = db.execute("""INSERT INTO local_tasks(title,description,labels,priority,done,event_marker)
+                            VALUES(?, '', ?, 0, 0, ?)""", (title, json.dumps([STATUS_TODO]),
+                            "flowci-event:work-" + digest(login + ":" + item["id"])))
+                        created[key] = cursor.lastrowid
+                        self.assign_in(db, cursor.lastrowid, project, login, None)
+                    task = created[key]
+                    task_ids.add(task)
                 if task:
+                    if originals is not None and item.get("_bind"):
+                        self.assign_in(db, task, project, login, None)
                     if task not in task_ids:
                         raise ValueError(f"Задача #{task} недоступна. Проверьте номер.")
                     binding = db.execute("SELECT project FROM task_team WHERE task=?", (task,)).fetchone()
@@ -216,9 +259,14 @@ class Workspace:
                 db.execute("INSERT INTO worklogs VALUES(?,?,?,?,?,?,?,?,?,?,?)", (
                     item["id"], login, item["date"], item["minutes"], project, task, item["source"],
                     item["result"], item["topic"], item["documentation"], fingerprint))
-                added.append(dict(item, project=project))
+                for target in self.targets:
+                    if (target == "vikunja" and task) or (target == "bookstack" and item["topic"]):
+                        db.execute("INSERT INTO deliveries VALUES(?,?)", (item["id"], target))
+                added.append(dict(item, project=project, task_id=task))
             if preview:
                 db.rollback()
+        if added and not preview and self.wake:
+            self.wake()
         return added, duplicates
 
     def logs(self, *, start="0001-01-01", end="9999-12-31", login="", project="", task=None):

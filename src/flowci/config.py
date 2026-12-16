@@ -99,6 +99,10 @@ class Settings:
     flowci_web_host: str = "localhost"
     flowci_task_backend: str = "auto"
     flowci_lan: bool = False
+    bookstack_publish: bool = False
+    vikunja_mirror: bool = False
+    vikunja_publish: bool = False
+    flowci_suite_host: str = ""
 
     @property
     def task_backend(self) -> str:
@@ -177,6 +181,10 @@ def load_settings() -> Settings:
         vikunja_project_id=project_id,
         flowci_ingest_token=_raw("FLOWCI_INGEST_TOKEN"),
         flowci_ingest_host=host,
+        bookstack_publish=_raw("BOOKSTACK_PUBLISH") == "1",
+        vikunja_publish=_raw("VIKUNJA_PUBLISH") == "1",
+        vikunja_mirror=_raw("VIKUNJA_MIRROR") == "1",
+        flowci_suite_host=_raw("FLOWCI_SUITE_HOST"),
         flowci_lan=_raw("FLOWCI_LAN") == "1",
         flowci_ingest_port=port,
         flowci_timezone=_raw("FLOWCI_TIMEZONE", "Europe/Moscow") or "Europe/Moscow",

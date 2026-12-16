@@ -11,10 +11,12 @@ WINDOWS_RUNTIME = BASE.parents[1] / "data" / "flowci-windows-python.zip"
 PLATFORMS = {"windows": "FlowCI.cmd", "mac": "FlowCI.command", "linux": "FlowCI.sh"}
 
 
-def package(login, project, agent, style, platform):
+def package(login, project, agent, style, platform, scope="project", mode="offline", url=""):
     if platform not in PLATFORMS or agent not in {"cursor", "opencode", "codex", "all"} or style not in {"brief", "full"}:
         raise ValueError("Выберите систему, редактор и формат отчёта.")
-    profile = dict(format="flowci.local/1", login=login, project=project, agent=agent, style=style)
+    if scope not in {"project","global"} or mode not in {"online","offline"}:
+        raise ValueError("Проверьте режим подключения.")
+    profile = dict(scope=scope, mode=mode, url=url if mode == "online" else "", format="flowci.local/1", login=login, project=project, agent=agent, style=style)
     buf = BytesIO()
     with ZipFile(buf, "w", compression=ZIP_DEFLATED) as archive:
         def add(name, content, executable=False):
@@ -50,10 +52,12 @@ exec python3 -X utf8 install.py
 def panel(login, projects):
     win = "Windows x64 со встроенным Python" if WINDOWS_RUNTIME.is_file() else "Windows с Python 3.11+"
     return f'''<section class="guide">
-        <p>Подключите проект один раз. Агент будет вести локальный журнал и по вашей просьбе вернёт отчёт в чат.</p>
+        <p>Агент учитывает время, находит задачу по названию и записывает результат. Если подходящей задачи нет, FlowCI создаёт её.</p>
         <form class="edit-form" action="/agents" method="get">
         <div class="edit-grid" id="settings" data-login="{escape(login)}">
-        <label>Проект<select name="project">{projects}</select></label>
+        <label>Где вести учёт<select name="project"><option value="">Все проекты</option>{projects}</select></label>
+        <label>Как передавать результаты<select name="mode"><option value="offline">Личный компьютер · JSON</option>
+        <option value="online">Рабочий · автоотправка</option></select></label>
         <label>Агент<select name="agent"><option value="codex">Codex</option><option value="cursor">Cursor</option>
         <option value="opencode">OpenCode</option><option value="all">Все три</option></select></label>
         <label>Описание результата<select name="style"><option value="full">Подробное</option><option value="brief">Краткое</option></select></label>
@@ -61,16 +65,14 @@ def panel(login, projects):
         <option value="windows">Windows</option><option value="mac">macOS</option><option value="linux">Linux</option></select></label>
         </div>
         <button class="button" name="offline" value="1">Скачать установщик</button>
-        <small>Архив для {escape(login)}. Его можно перенести на личный ноутбук.</small></form>
-        <h2>Как подключить папку</h2>
+        <small>Архив для {escape(login)}. Личного ключа в нём нет.</small></form>
+        <h2>Подключение</h2>
         <ol class="setup-steps">
-        <li>Распакуйте ZIP на компьютере, где работаете с агентом.</li>
-        <li>Откройте <strong id="launcher">FlowCI.cmd</strong> и выберите корневую папку проекта в системном окне. Подтвердите изменения.</li>
-        <li>Откройте новую сессию. Разрешите хук, если редактор запросит подтверждение.</li></ol>
-        <details><summary>Требования и файлы проекта</summary>
-        <p>{win}. Для macOS и Linux нужен Python 3.11 или новее. Для Linux также нужен Tk.
-        На macOS откройте FlowCI.command, на Linux — FlowCI.sh.</p>
-        <p>Установщик добавит навык в .agents/skills, правила учёта в AGENTS.md, хук в настройки редактора и клиент в .flowci/local. Хук записывает тип действия и время. Агент сохраняет факты и оценку активных минут.</p></details>
-        <h2>Как получить отчёт</h2>
-        <p>Попросите агента подвести итоги за день. Он вернёт JSON по этому проекту или ссылку на файл.
-        Перенесите его в рабочую сеть и <a href="/import">проверьте перед импортом</a>.</p></section>'''
+        <li>Распакуйте архив и откройте <strong id="launcher">FlowCI.cmd</strong>. При подключении одного проекта выберите его папку.</li>
+        <li>На рабочем компьютере проверьте адрес и вставьте <a href="/account">ключ из профиля</a>. Для личного компьютера ключ не нужен.</li>
+        <li>Подтвердите изменения и откройте новую сессию. Разрешите хук, если редактор запросит подтверждение.</li></ol>
+        <details><summary>Системные требования и файлы</summary>
+        <p>{win}. Для macOS и Linux нужен Python 3.11 или новее. Для Linux также нужен Tk.</p>
+        <p>Для всех проектов хук, навык и клиент устанавливаются в домашней папке пользователя. Проект определяется по имени репозитория или папки. В режиме одного проекта клиент хранится в .flowci/local. Ключ остаётся в личной папке .flowci/connections.</p></details>
+        <h2>Отчёт с личного компьютера</h2>
+        <p>Попросите агента подвести итоги за день. Перенесите JSON в рабочую сеть и <a href="/import">проверьте проекты и задачи перед импортом</a>.</p></section>'''

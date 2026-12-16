@@ -126,7 +126,7 @@ const filterCaption = document.createElement('div');
 filterCaption.className = 'filter-caption';
 filters?.append(filterCaption);
 const measure = document.createElement('canvas').getContext('2d');
-const titleField = select('textarea[name=title]');
+const titleFields = document.querySelectorAll('textarea[name=title], .proposed textarea');
 function fitFields() {
   const hints = [];
   for (const [field, caption] of captions) {
@@ -142,7 +142,8 @@ function fitFields() {
     }
   }
   filterCaption.textContent = hints.join(' · ');
-  if (titleField && !CSS.supports('field-sizing', 'content')) {
+  for (const titleField of titleFields) {
+    if (CSS.supports('field-sizing', 'content') || !titleField.clientWidth) continue;
     titleField.style.height = 'auto';
     titleField.style.height = titleField.scrollHeight + 2 + 'px';
   }
@@ -157,11 +158,11 @@ for (const field of document.querySelectorAll('select')) {
   captions.set(field, caption);
   field.addEventListener('change', fitFields);
 }
-titleField?.addEventListener('input', fitFields);
-if (captions.size || titleField) {
+for (const titleField of titleFields) titleField.addEventListener('input', fitFields);
+if (captions.size || titleFields.length) {
   const observer = new ResizeObserver(() => requestAnimationFrame(fitFields));
   for (const field of captions.keys()) observer.observe(field);
-  if (titleField) observer.observe(titleField);
+  for (const titleField of titleFields) observer.observe(titleField);
   document.fonts.ready.then(fitFields);
 }
 
@@ -214,4 +215,16 @@ if (showPasswords) {
   };
   showPasswords.form.addEventListener('submit', hidePasswords);
   window.addEventListener('pagehide', hidePasswords);
+}
+
+for (const row of document.querySelectorAll('.review-entry')) {
+  const project = row.querySelector('select[name^="project-"]');
+  const task = row.querySelector('select[name^="task-"]');
+  project.addEventListener('change', () => {
+    task.value = 'auto';
+    for (const opt of task.options) if (/^\d+$/.test(opt.value)) opt.disabled = true;
+    select('.review button:not([name])').disabled = true;
+    select('.review button[name=review]').focus();
+    fitFields();
+  });
 }

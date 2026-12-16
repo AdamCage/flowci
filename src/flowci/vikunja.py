@@ -58,6 +58,8 @@ def normalize_due(value: object) -> str | None:
 class VikunjaClient:
     def __init__(self, settings: Settings, client: httpx.AsyncClient | None = None) -> None:
         self._root = settings.vikunja_url.rstrip("/")
+        # The offline suite provisions a scoped API token for this account.
+        self._suite_user = "flowci" if settings.flowci_suite_host else ""
         self._token = settings.vikunja_token
         self._project_id_value = settings.vikunja_project_id
         self._cached_project_id: int | None = None
@@ -364,6 +366,12 @@ class VikunjaClient:
     async def current_user(self) -> tuple[int, str]:
         if self._me_id is not None and self._me_name:
             return self._me_id, self._me_name
+        if self._suite_user:
+            user = await self.find_user(self._suite_user)
+            if not user:
+                raise VikunjaError(404, "Не найдена учётная запись FlowCI в проекте Vikunja.")
+            self._me_id, self._me_name = user, self._suite_user
+            return user, self._suite_user
         response = await self._request("GET", "/user")
         data = response.json()
         self._me_id = int(data["id"])
@@ -375,7 +383,8 @@ class VikunjaClient:
         if not needle:
             return None
         try:
-            items = await self._paginate("/users", {"s": query})
+            path = f"/projects/{await self._project_id()}/projectusers" if self._suite_user else "/users"
+            items = await self._paginate(path, {"s": query})
         except VikunjaError as exc:
             if exc.status == 404:
                 return None
@@ -425,8 +434,7 @@ class VikunjaClient:
 
     async def assign_me(self, task_id: int) -> None:
         if self._me_id is None:
-            response = await self._request("GET", "/user")
-            self._me_id = int(response.json()["id"])
+            self._me_id, _ = await self.current_user()
         await self._request("PUT", f"/tasks/{task_id}/assignees", {"user_id": self._me_id})
 
     async def _project_id(self) -> int:

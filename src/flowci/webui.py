@@ -16,6 +16,7 @@ from uuid import uuid4
 from aiohttp import BasicAuth, web
 
 from flowci.bookstack import BookStack, BookStackError
+from flowci.delivery import Delivery
 from flowci.config import Settings, resolve_timezone
 from flowci.formatting import STATUS_DONE, STATUS_LABELS, STATUS_TODO, parse_dt, strip_tags, to_utc_iso
 from flowci.store import Store
@@ -46,10 +47,14 @@ class FlowCIWeb(TeamRoutes):
         self._local = isinstance(tasks, SQLiteTasks)
         self._store = store
         self._bookstack = bookstack
+        self._delivery = Delivery(self._team, store, settings, tasks, self._local, bookstack)
+        self._suite = settings.flowci_suite_host if re.fullmatch(r"[a-zA-Z0-9.-]+", settings.flowci_suite_host) else ""
 
     def register(self, app: web.Application) -> None:
         app.middlewares.append(self._access)
         self.register_team(app)
+        if self._delivery.targets:
+            app.cleanup_ctx.append(self._delivery.lifetime)
         app.router.add_get("/", self._home)
         app.router.add_get("/assets/flowci.js", self._js)
         app.router.add_get("/assets/flowci.css", self._css)
@@ -358,6 +363,7 @@ class FlowCIWeb(TeamRoutes):
         if article is None:
             return page.missing("knowledge", "Страница недоступна в настроенной книге.")
         back = (_query("/knowledge", q=request.query.get("q", "")[:250]), "К поиску")
-        source = f'<a class="button secondary" href="{escape(article.url)}">Открыть в BookStack</a>'
+        link = f"http://{self._suite}:8086/link/{article.id}" if self._suite else article.url
+        source = f'<a class="button secondary" href="{escape(link)}">Открыть в BookStack</a>'
         text = f'<article class="document-text">{escape(article.text)}</article>' if article.text else '<p class="empty">Откройте страницу в BookStack, чтобы посмотреть её содержимое.</p>'
         return page.render("knowledge", article.title, text, action=source, back=back)

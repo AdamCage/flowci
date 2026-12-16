@@ -1,0 +1,49 @@
+#!/bin/bash
+set -euo pipefail
+case "$1" in
+db)
+    install -d -o mysql -g mysql -m 750 /var/lib/mysql
+    install -d -o mysql -g mysql -m 755 /var/lib/mysql-ipc
+    if [[ ! -d /var/lib/mysql/mysql ]]; then
+        mariadb-install-db --no-defaults --user=mysql --skip-test-db --datadir=/var/lib/mysql
+    fi
+    exec /usr/sbin/mariadbd --no-defaults --user=mysql --datadir=/var/lib/mysql --skip-networking --socket=/var/lib/mysql-ipc/db.sock --pid-file=/var/lib/mysql-ipc/db.pid
+    ;;
+php)
+    cd /bookstack
+    install -d /run/php /var/lib/php-ipc
+    if [[ -f /provision ]]; then
+        source /provision
+        sql=(mariadb --no-defaults --socket=/var/lib/mysql-ipc/db.sock -uroot)
+        for i in {1..90}; do
+            if "${sql[@]}" -e 'SELECT 1' &>/dev/null; then break; fi
+            sleep 1
+        done
+        "${sql[@]}" <<SQL
+CREATE DATABASE IF NOT EXISTS bookstack CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+CREATE USER IF NOT EXISTS 'books'@'localhost' IDENTIFIED BY '$DB_PASS';
+GRANT ALL ON bookstack.* TO 'books'@'localhost';
+SQL
+        chown -R www-data:www-data storage bootstrap/cache public/uploads
+        chown root:www-data .env
+        chmod 640 .env
+        runuser -u www-data -- php artisan migrate --force -q
+        php /init.php
+        rm /provision
+    fi
+    exec /usr/sbin/php-fpm8.4 -F
+    ;;
+nginx)
+    exec /usr/sbin/nginx -g 'daemon off;'
+    ;;
+vikunja)
+    cd /var/lib/vikunja
+    if [[ -f setup.env ]]; then
+        source setup.env
+        vikunja migrate
+        vikunja user create -u flowci -p "$VIK_PASS" -e flowci@example.org
+        rm setup.env
+    fi
+    exec vikunja web
+    ;;
+esac

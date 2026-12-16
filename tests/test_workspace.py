@@ -429,3 +429,46 @@ async def test_password_change_own_only(webapp, login, auth, current):
     issue = dict(csrf=await csrf(client, "/account", updated), issue="")
     response = await client.post("/account", headers=updated, data=issue)
     assert "Скопируйте ключ" in await response.text()
+
+
+def test_windows_folder_picker(monkeypatch):
+    """Use real ctypes buffers even on test hosts without the Windows shell."""
+    import ctypes
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    monkeypatch.setattr(sys, "path", sys.path.copy())
+    from flowci import project_setup as setup
+
+    shell, ole = Mock(), Mock()
+    monkeypatch.setattr(setup, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(setup, "os", SimpleNamespace(name="nt"))
+    monkeypatch.setattr(ctypes, "windll", SimpleNamespace(shell32=shell, ole32=ole), raising=False)
+    ole.OleInitialize.return_value = 0
+
+    def browse(pointer):
+        info = pointer._obj
+        info.display[0] = "Я"
+        info.display[1] = "\0"
+        return 123
+
+    def get_path(item, output):
+        assert item.value == 123 and output.value == "Я"
+        output.value = r"C:\Рабочие проекты\Пример"
+        return True
+
+    shell.SHBrowseForFolderW.side_effect = browse
+    shell.SHGetPathFromIDListW.side_effect = get_path
+    assert setup.choose_folder() == r"C:\Рабочие проекты\Пример"
+    assert ole.CoTaskMemFree.call_args.args[0].value == 123
+
+    shell.SHBrowseForFolderW.side_effect = None
+    shell.SHBrowseForFolderW.return_value = None
+    assert setup.choose_folder() == ""
+    assert ole.OleUninitialize.call_count == 2
+    ole.CoTaskMemFree.assert_called_once()
+
+    ole.OleInitialize.return_value = -1
+    with pytest.raises(OSError, match="окно выбора папки"):
+        setup.choose_folder()
+    assert ole.OleUninitialize.call_count == 2

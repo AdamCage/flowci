@@ -48,3 +48,40 @@ async def test_bookstack_uses_book_scope_and_reads_unrendered_page() -> None:
         assert "vendor error payload" not in str(error.value)
     finally:
         await bookstack.aclose()
+
+
+@pytest.mark.asyncio
+async def test_publication_preserves_manual_changes_and_recovers_post():
+    import json
+    from flowci.workspace import digest
+    pages = []
+    writes = []
+
+    def respond(request):
+        if request.method == "GET":
+            if request.url.path.endswith("/pages"):
+                return httpx.Response(200, json={"data":pages})
+            return httpx.Response(200,json=pages[0])
+        writes.append(request.method)
+        payload = json.loads(request.content)
+        if request.method == "POST":
+            pages.append(dict(payload,id=88,draft=False))
+        else:
+            pages[0].update(payload)
+        return httpx.Response(200,json=pages[0])
+
+    client = httpx.AsyncClient
+    with patch("flowci.bookstack.httpx.AsyncClient", side_effect=lambda **kw: client(
+            **kw, transport=httpx.MockTransport(respond))):
+        book = BookStack("http://bookstack.example",7,"token","secret")
+    try:
+        page = await book.publish("FlowCI · API","Rev 1",0,"")
+        assert await book.publish("FlowCI · API","Rev 1",0,"") == page
+        await book.publish("FlowCI · API","Rev 2",page.id,digest(page.text))
+        assert writes == ["POST","PUT"]
+        pages[0]["markdown"] = "Manual"
+        with pytest.raises(BookStackError):
+            await book.publish("FlowCI · API","Rev 3",page.id,digest("Rev 2"))
+        assert pages[0]["markdown"] == "Manual"
+    finally:
+        await book.aclose()

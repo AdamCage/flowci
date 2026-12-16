@@ -8,6 +8,9 @@ import json
 import os
 import re
 import shlex
+import sqlite3
+import time
+from contextlib import closing
 import subprocess
 import sys
 import urllib.error
@@ -28,6 +31,8 @@ def validate(item: dict) -> dict:
         raise ValueError("Ожидалась запись о работе.")
     fields = {"id": 100, "date": 10, "source": 16, "project": 100, "result": 3000,
               "topic": 120, "documentation": 12000}
+    if "task_title" in item:
+        fields["task_title"] = 180
     if item.keys() - fields.keys() - {"minutes", "task_id"}:
         raise ValueError("В записи есть неизвестные поля. Проверьте версию клиента.")
     entry = {}
@@ -93,9 +98,10 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def send(raw):
-    token = os.environ.get("FLOWCI_WORK_TOKEN")
-    root = os.environ.get("FLOWCI_URL", "").rstrip("/")
+def send(raw, connection=None):
+    connection = os.environ if connection is None else connection
+    token = connection.get("FLOWCI_WORK_TOKEN")
+    root = connection.get("FLOWCI_URL", "").rstrip("/")
     url = urllib.parse.urlsplit(root)
     if (not token or not url.hostname or url.username or url.query or url.fragment
             or url.scheme not in ("https", "http")):
@@ -104,7 +110,7 @@ def send(raw):
         "Authorization": "Bearer " + token, "Content-Type": "application/json",
     })
     try:
-        with urllib.request.build_opener(NoRedirect).open(request, timeout=8) as response:
+        with urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect).open(request, timeout=8) as response:
             result = json.load(response)
     except urllib.error.HTTPError as error:
         raise ValueError(f"Сервер отклонил записи (HTTP {error.code}). Проверьте ключ, проект и номера задач.") from None
@@ -152,9 +158,53 @@ def install():
 AGENTS = SOURCES[:3]
 SCRIPT_DIR = Path(__file__).resolve().parent
 PORTABLE = SCRIPT_DIR.name == "local" and SCRIPT_DIR.parent.name == ".flowci"
-ROOT = SCRIPT_DIR.parent.parent if PORTABLE else SCRIPT_DIR
-CLIENT = Path.home() / ".flowci" / "clients" / hashlib.sha256(os.fsencode(ROOT)).hexdigest()
-PROFILE = (SCRIPT_DIR if PORTABLE else CLIENT) / "settings.json"
+HOME = Path.home() / ".flowci"
+GLOBAL = SCRIPT_DIR == HOME / "agent"
+
+
+def repository(directory):
+    folder = Path(directory).resolve()
+    return next((p for p in (folder, *folder.parents) if (p / ".git").exists()), folder)
+
+
+ROOT = repository(Path.cwd()) if GLOBAL else SCRIPT_DIR.parent.parent if PORTABLE else SCRIPT_DIR
+CLIENT = HOME / "clients" / hashlib.sha256(os.fsencode(ROOT)).hexdigest()
+PROFILE = (SCRIPT_DIR if PORTABLE or GLOBAL else CLIENT) / "settings.json"
+
+
+def connection_path(root, login, machine):
+    key = "all" if machine else hashlib.sha256(os.fsencode(root)).hexdigest()
+    return HOME / "connections" / (key + "-" + login + ".json")
+
+
+def connection(profile):
+    path = connection_path(ROOT, profile["login"], GLOBAL)
+    if not path.is_file():
+        return {}
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def project_name(folder):
+    # Read the remote name without executing Git or storing its URL.
+    import configparser
+    git = folder / ".git"
+    try:
+        if git.is_file():
+            spec = git.read_text(encoding="utf-8").strip().removeprefix("gitdir: ")
+            git = (folder / spec).resolve()
+            if (git / "commondir").is_file():
+                git = (git / (git / "commondir").read_text().strip()).resolve()
+        config = configparser.RawConfigParser(strict=False, allow_no_value=True)
+        config.read(git / "config", encoding="utf-8")
+        remote = config.get('remote "origin"', 'url').strip().strip('"').split('?',1)[0].rstrip('/')
+        name = re.split(r"[/\\:]", remote)[-1].removesuffix(".git")
+        if name and "@" not in name and len(name) <= 100:
+            return name
+    except (OSError, configparser.Error, ValueError, AttributeError):
+        pass
+    return folder.name[:100]
+
+
 OLD_RULES = """
 <!-- flowci-worklog:start -->
 ## Результаты работы FlowCI
@@ -193,7 +243,7 @@ RULES = OLD_RULES.split("3. По запросу файла")[0] + """3. По з�
 <!-- flowci-worklog:end -->
 """
 
-PROJECT_RULES = """<!-- flowci-worklog:start -->
+PREVIOUS_RULES = """<!-- flowci-worklog:start -->
 ## Результаты работы FlowCI
 
 Если установлен .flowci/local/worklog.py, после существенной работы перед ответом
@@ -206,22 +256,47 @@ PROJECT_RULES = """<!-- flowci-worklog:start -->
 из .agents/skills/flowci-report/SKILL.md и верни файл в этот чат.
 <!-- flowci-worklog:end -->"""
 
+PROJECT_RULES = """<!-- flowci-worklog:start -->
+## Результаты работы FlowCI
+
+После существенной работы по каждой задаче перед финальным ответом воспользуйся навыком flowci-report.
+Выполни `python3 .flowci/local/worklog.py --json complete --source codex --title "Задача" --minutes N --result "Результат" --checks "Проверка" --goal "Цель" --changes "Изменения" --next "Далее"` из корня проекта.
+Для Windows используй py -3. Укажи источник cursor, opencode или codex, стабильное название задачи,
+время сотрудника вместе с анализом, кодом и тестами агента без двойного учёта. Если знаешь номер, добавь --task ID.
+При изменении API, настройки или эксплуатации передай --topic и --documentation с полной инструкцией.
+Исключи секреты, исходники и переписку. Проверь ok. Команда сама учитывает режим подключения.
+Не дублируй записи, не закрывай задачи. Для отчёта верни JSON через навык flowci-report.
+<!-- flowci-worklog:end -->"""
+
 PLUGIN = """// FlowCI worklog
 import { execFile } from "node:child_process";
-function record({sessionID, tool}) {
-  const child = execFile(PYTHON, [CLIENT_PATH, "hook", "--source", "opencode"], {timeout: 3000}, () => {});
+function record(sessionID, name, tool, directory) {
+  if (!sessionID) return;
+  const child = execFile(PYTHON, [CLIENT_PATH, "hook", "--source", "opencode"], {timeout: 5000}, () => {});
   child.stdin.on("error", () => {});
-  child.stdin.end(JSON.stringify({session_id: sessionID, tool_name: tool, hook_event_name: "tool.execute.after"}));
+  child.stdin.end(JSON.stringify({session_id: sessionID, cwd: directory, tool_name: tool, hook_event_name: name}));
 }
 export default {
   id: "flowci-worklog",
-  async setup(ctx) { await ctx.tool.hook("execute.after", record); },
-  async server() { return {"tool.execute.after": async input => record(input)}; }
+  async setup(ctx) {
+    const folder = ctx.location?.directory ?? ctx.directory;
+    await ctx.session.hook("prompt", e => record(e.sessionID, "start", "", folder));
+    await ctx.tool.hook("execute.after", e => record(e.sessionID, "tool", e.tool, folder));
+  },
+  async server(ctx) {
+    return {
+      "chat.message": async input => record(input.sessionID, "start", "", ctx.directory),
+      "tool.execute.after": async input => record(input.sessionID, "tool", input.tool, ctx.directory),
+      event: async ({event}) => {
+        if (event.type === "session.idle") record(event.properties.sessionID, "stop", "", ctx.directory);
+      }
+    };
+  }
 };
 """
 
 
-def settings():
+def settings(directory=None):
     if not PROFILE.is_file():
         return {}
     profile = json.loads(PROFILE.read_text(encoding="utf-8"))
@@ -229,6 +304,11 @@ def settings():
             or not re.fullmatch(LOGIN, profile["login"]) or not isinstance(profile.get("project"), str)
             or profile.get("style") not in {"brief", "full"}):
         raise ValueError("Повторите настройку через setup.")
+    if GLOBAL:
+        folder = repository(directory or ROOT)
+        profile["project"] = project_name(folder)
+        if not profile["project"] or folder == Path.home():
+            raise ValueError("Откройте рабочую папку проекта.")
     return profile
 
 
@@ -244,10 +324,10 @@ def hook_config(text, source, command=None):
     command = command or (subprocess.list2cmdline(parts) if os.name == "nt" else shlex.join(parts))
     if source == "cursor":
         config.setdefault("version", 1)
-        events = ("postToolUse", "stop")
+        events = ("sessionStart", "beforeSubmitPrompt", "postToolUse", "stop")
         spec = {"command": command, "timeout": 3, "failClosed": False}
     else:
-        events = ("PostToolUse", "Stop")
+        events = ("UserPromptSubmit", "PostToolUse", "Stop")
         spec = {"hooks": [{"type": "command", "command": command, "timeout": 3}]}
     for event in events:
         items = config["hooks"].setdefault(event, [])
@@ -303,29 +383,79 @@ def configure(args):
     return "Хуки подключены для " + ", ".join(sources) + ". Откройте новую сессию и проверьте журнал командой journal."
 
 
+def measure(profile, source, session, kind, now, root=ROOT):
+    """Measure submitted turns, excluding idle gaps and overlapping intervals."""
+    client = HOME / "clients" / hashlib.sha256(os.fsencode(root)).hexdigest()
+    client.mkdir(parents=True, exist_ok=True, mode=0o700)
+    day = datetime.fromtimestamp(now).date().isoformat()
+    key = (profile["login"], profile["project"], source)
+    with closing(sqlite3.connect(client / "activity.db", timeout=2)) as db, db:
+        db.execute("""CREATE TABLE IF NOT EXISTS turns(
+            login TEXT, project TEXT, source TEXT, session TEXT, day TEXT,
+            start REAL, end REAL, closed INTEGER DEFAULT 0, used INTEGER DEFAULT 0)""")
+        db.execute("BEGIN IMMEDIATE")
+        if kind == "claim":
+            rows = db.execute("""SELECT start,end,closed FROM turns WHERE login=? AND project=?
+                AND source=? AND day=? AND used=0 ORDER BY start""", (*key, day)).fetchall()
+            end = seconds = 0
+            for start, last, closed in rows:
+                # A missing stop cannot turn a forgotten editor into a full day.
+                last = last if closed or now-last > 7200 else now
+                seconds += max(0, last-max(start,end))
+                end = max(last,end)
+            db.execute("UPDATE turns SET used=1 WHERE login=? AND project=? AND source=? AND day=?", (*key,day))
+            return min(1440, int((seconds+30)//60))
+        current = db.execute("""SELECT rowid,used FROM turns WHERE login=? AND project=? AND source=?
+            AND session=? AND closed=0 ORDER BY rowid DESC LIMIT 1""", (*key,session)).fetchone()
+        if current:
+            if kind == "start":
+                db.execute("UPDATE turns SET closed=1 WHERE rowid=?", (current[0],))
+            else:
+                db.execute("UPDATE turns SET end=?,closed=? WHERE rowid=?", (now, kind == "stop", current[0]))
+        if kind == "start" or (not current and kind != "stop"):
+            db.execute("INSERT INTO turns VALUES(?,?,?,?,?,?,?,0,0)", (*key,session,day,now,now))
+
+
 def capture(source):
-    # A hook must never block the editor or echo an untrusted tool payload.
+    response = {}
     try:
         event = json.load(sys.stdin)
-        profile = settings()
+        roots = event.get("workspace_roots") or []
+        directory = event.get("cwd") or (roots[0] if roots else Path.cwd())
+        root = repository(directory) if GLOBAL else ROOT
+        if GLOBAL and (root / ".flowci/local/settings.json").is_file():
+            return
+        profile = settings(root)
         session = event.get("session_id") or event.get("conversation_id")
-        if not profile or not session:
+        if not profile or (not session and event.get("hook_event_name") != "sessionStart"):
             return
         now = datetime.now().astimezone()
         tool = str(event.get("tool_name", "")).lower()
-        kind = "stop" if event.get("hook_event_name") in ("Stop", "stop") else (
-            "edit" if tool in ("edit", "write", "apply_patch", "multiedit", "strreplace") else
-            "shell" if tool in ("shell", "bash", "exec_command") else "tool")
-        folder = CLIENT / profile["login"]
+        name = event.get("hook_event_name")
+        kind = ("start" if name in ("UserPromptSubmit","beforeSubmitPrompt","start") else
+                "stop" if name in ("Stop","stop") else
+                "edit" if tool in ("edit","write","apply_patch","multiedit","strreplace") else
+                "shell" if tool in ("shell","bash","exec_command") else "tool")
+        key = hashlib.sha256(str(session).encode()).hexdigest()[:16]
+        folder = HOME / "clients" / hashlib.sha256(os.fsencode(root)).hexdigest() / profile["login"]
         folder.mkdir(parents=True, exist_ok=True, mode=0o700)
         record = dict(time=now.isoformat(timespec="seconds"), source=source, kind=kind,
-                      session=hashlib.sha256(str(session).encode()).hexdigest()[:16], project=profile["project"])
+                      session=key, project=profile["project"])
         with (folder / f"{now.date()}.jsonl").open("a", encoding="utf-8") as file:
             file.write(json.dumps(record, ensure_ascii=False) + "\n")
-    except (ValueError, TypeError, OSError, AttributeError, KeyError, RecursionError):
+        if name != "sessionStart":
+            measure(profile, source, key, kind, now.timestamp(), root)
+        if source == "cursor" and name == "sessionStart":
+            response = {"additional_context": "После существенной работы вызови навык flowci-report и запиши результат через complete."}
+        if kind == "start" and source == "codex" and (GLOBAL or PORTABLE):
+            response = {"hookSpecificOutput":{"hookEventName":"UserPromptSubmit",
+                        "additionalContext":"После существенной работы вызови навык flowci-report и сохрани результат через complete."}}
+        if source == "cursor" and kind == "start":
+            response = {"continue": True}
+    except (ValueError, TypeError, OSError, AttributeError, KeyError, RecursionError, sqlite3.Error):
         pass
     finally:
-        print("{}")
+        print(json.dumps(response))
 
 
 def journal(profile, day, folder):
@@ -360,6 +490,10 @@ def finalize(args, profile, folder):
     note, = unpack(path.read_bytes(), profile["login"])
     if note["project"] != profile["project"]:
         raise ValueError("Заметка относится к другому проекту.")
+    return describe(args, profile, note)
+
+
+def describe(args, profile, note):
     parts = [("", args.result)]
     if profile["style"] == "full":
         parts.extend([("Цель", args.goal), ("Изменения", args.changes)])
@@ -378,7 +512,7 @@ def filename(identifier):
 
 def chat_export(raw, day):
     """Reuse identical exports, preserve earlier versions and avoid repository files."""
-    folder = ROOT / ".flowci" / "exports"
+    folder = (HOME if GLOBAL else ROOT / ".flowci") / "exports"
     if (ROOT / ".flowci").is_symlink() or folder.is_symlink():
         raise ValueError("Папка экспорта не должна быть символической ссылкой.")
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -398,6 +532,26 @@ def chat_export(raw, day):
     if target.read_bytes() != raw:
         raise ValueError("Не удалось проверить сохранённый файл.")
     return target
+
+
+def queue_path(config, login):
+    if not config.get("FLOWCI_URL") or not config.get("FLOWCI_WORK_TOKEN"):
+        raise ValueError("Повторите подключение в установщике FlowCI.")
+    return HOME / "outbox" / login / hashlib.sha256(config["FLOWCI_URL"].encode()).hexdigest()
+
+
+def flush(config, folder):
+    counts = dict(added=0, duplicates=0)
+    for path in sorted(folder.glob("*.json")):
+        try:
+            raw = path.read_bytes()
+        except FileNotFoundError:
+            continue
+        result = send(raw, config)
+        for key in counts:
+            counts[key] += result[key]
+        path.unlink(missing_ok=True)
+    return counts
 
 
 def run():
@@ -421,7 +575,16 @@ def run():
     finish = commands.add_parser("finish", help="Сформировать результат по заметке")
     for field in ("id", "result", "checks", "goal", "changes", "next", "topic", "documentation"):
         finish.add_argument("--" + field, required=field in ("id", "result", "checks"), default="")
-    for sub in (note, finish, commands.add_parser("journal", help="Посмотреть события и заметки")):
+    complete = commands.add_parser("complete", help="Учесть задачу, время и проверенный результат")
+    complete.add_argument("--source", choices=AGENTS, required=True)
+    complete.add_argument("--minutes", type=int, required=True)
+    complete.add_argument("--title", required=True)
+    complete.add_argument("--task", type=int)
+    complete.add_argument("--id", default=uuid4().hex)
+    complete.add_argument("--split", action="store_true", help="Минуты уже разделены между задачами")
+    for field in ("result", "checks", "goal", "changes", "next", "topic", "documentation"):
+        complete.add_argument("--" + field, required=field in ("result", "checks"), default="")
+    for sub in (note, finish, complete, commands.add_parser("journal", help="Посмотреть события и заметки")):
         sub.add_argument("--date", default=date.today().isoformat())
     add = commands.add_parser("add", help="Записать результат")
     add.add_argument("--source", choices=SOURCES, required=True)
@@ -437,6 +600,7 @@ def run():
         sub = commands.add_parser(name)
         sub.add_argument("--date", default=date.today().isoformat())
         if name == "export":
+            sub.add_argument("--all", action="store_true", help="Собрать все проекты за день")
             mode = sub.add_mutually_exclusive_group()
             mode.add_argument("--output", type=Path)
             mode.add_argument("--chat", action="store_true", help="Подготовить файл этого проекта для чата")
@@ -457,7 +621,7 @@ def run():
             return 0
         profile = settings()
         chat = args.action == "export" and args.chat
-        if args.action in ("journal", "note", "finish") or chat:
+        if args.action in ("journal", "note", "finish", "complete") or chat:
             if not profile:
                 raise ValueError("Сначала подключите проект командой setup в разделе «Агенты ИИ».")
             if args.login and args.login != profile["login"]:
@@ -470,7 +634,11 @@ def run():
         except ValueError:
             raise ValueError("Укажите дату в формате ГГГГ-ММ-ДД.") from None
         folder = Path(os.environ.get("FLOWCI_JOURNAL", Path.home() / ".flowci" / "journal")) / args.login / day
-        if args.action == "journal":
+        if args.action == "sync" and profile.get("mode") == "online":
+            config = connection(profile)
+            response.update(flush(config, queue_path(config, args.login)))
+            message = f'Добавлено {response["added"]}, повторов {response["duplicates"]}.'
+        elif args.action == "journal":
             response = journal(profile, day, folder)
             lines = [day + " · " + profile["project"]]
             for session in response["sessions"]:
@@ -478,13 +646,28 @@ def run():
             for note in response["notes"]:
                 lines.append(f'{note["source"]} · {note["minutes"]} мин · {note["id"]}\n{note["result"] or note["facts"]}')
             message = "\n".join(lines) if len(lines) > 1 else "За этот день нет событий и заметок."
-        elif args.action in ("add", "note", "finish"):
+        elif args.action in ("add", "note", "finish", "complete"):
             if args.action == "note":
                 if (folder / filename(args.id)).exists() and not (folder / "notes" / filename(args.id)).exists():
                     raise ValueError("Этот идентификатор уже использован для готового результата.")
                 folder = folder / "notes"
                 item = validate(dict(id=args.id, source=args.source, date=day, project=profile["project"],
                                      minutes=args.minutes, task_id=args.task, result=args.facts))
+            elif args.action == "complete":
+                if not args.title.strip():
+                    raise ValueError("Укажите название задачи.")
+                item = describe(args, profile, dict(id=args.id, source=args.source, date=day,
+                    project=profile["project"], minutes=args.minutes, task_id=args.task, task_title=args.title))
+                old = folder / filename(args.id)
+                if old.exists():
+                    saved, = unpack(old.read_bytes(), args.login)
+                    if dict(saved, minutes=item["minutes"]) != item:
+                        raise ValueError("Идентификатор уже занят другой записью.")
+                    item = saved
+                elif day == date.today().isoformat():
+                    elapsed = measure(profile, args.source, "", "claim", time.time())
+                    if not args.split:
+                        item["minutes"] = max(elapsed, args.minutes)
             elif args.action == "finish":
                 item = finalize(args, profile, folder)
             else:
@@ -502,13 +685,22 @@ def run():
             message = "Результат сохранён на компьютере."
             if args.action == "note":
                 message = "Заметка сохранена локально. В отчёт она попадёт после finish."
+            if args.action == "complete":
+                response.update(minutes=item["minutes"], project=item["project"], sent=False)
+                if profile.get("mode") == "online":
+                    config = connection(profile)
+                    pending = queue_path(config, args.login)
+                    pending.mkdir(mode=0o700, parents=True, exist_ok=True)
+                    (pending / file.name).write_bytes(raw)
+                    response.update(flush(config, pending), sent=True)
+                    message = "Результат принят FlowCI."
             if args.action == "add" and (os.environ.get("FLOWCI_WORK_TOKEN") or os.environ.get("FLOWCI_URL")):
                 response.update(send(raw))
                 message = "Запись принята FlowCI."
         else:
             items = [entry for path in sorted(folder.glob("*.json"), key=lambda p: p.stat().st_mtime_ns) for entry in unpack(path.read_bytes(), args.login)]
             if chat:
-                items = [item for item in items if item["project"] == profile["project"] and item["date"] == day]
+                items = [item for item in items if (args.all or item["project"] == profile["project"]) and item["date"] == day]
                 if any(note["result"] is None for note in journal(profile, day, folder)["notes"]):
                     raise ValueError("Есть незавершённые заметки. Сначала подготовьте результаты по ним.")
             if not items:
@@ -521,7 +713,7 @@ def run():
                 message = f'Добавлено {response["added"]}, повторов {response["duplicates"]}.'
             elif chat:
                 target = chat_export(raw, day)
-                response.update(file=str(target), count=len(items), date=day, project=profile["project"],
+                response.update(file=str(target), count=len(items), date=day, project="*" if args.all else profile["project"],
                                 minutes=sum(item["minutes"] for item in items))
                 message = f"Файл для чата готов. Записей — {len(items)}. Файл {target}"
             else:
@@ -532,7 +724,7 @@ def run():
                 response.update(file=str(target), count=len(items))
                 message = f"Экспортировано записей — {len(items)}. Файл {target}"
         response.update(ok=True, message=message)
-    except (ValueError, OSError) as exc:
+    except (ValueError, OSError, sqlite3.Error) as exc:
         response.update(ok=False, message=str(exc))
         if "id" in response:
             response["message"] += " Локальная копия сохранена."

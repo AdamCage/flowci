@@ -303,7 +303,7 @@ meter::-webkit-meter-optimum-value { background: var(--primary); }
   .switch a { min-height: 2.75rem; }
 }
 @media (max-width: 35rem) {
-  .actions .secondary[href="/import"] { display: none; }
+  .review .actions > * { flex: 1 1 9rem; justify-content: center; }
   .button { font-size: .84rem; padding: .55rem .7rem; }
   .edit-grid, .board { grid-template-columns: minmax(0, 1fr); }
   .task-list .task-row { padding-inline: var(--space-3); }
@@ -343,7 +343,7 @@ details[open] > :not(summary), .open, .notice { animation: reveal .34s var(--eas
 .filter-caption, .selection-caption { font-size: .84rem; color: var(--muted); overflow-wrap: anywhere; }
 .filter-caption:empty { display: none; }
 .selection-caption { font-weight: 500; }
-textarea[name=title] { min-height: 2.75rem; padding: .52rem .7rem; line-height: 1.5; field-sizing: content; }
+textarea[name=title], .proposed textarea { min-height: 2.75rem; padding: .52rem .7rem; line-height: 1.5; field-sizing: content; }
 .row-title, h1, h2 { text-wrap: pretty; }
 h1, h2, label, .log > div { min-width: 0; overflow-wrap: anywhere; }
 .task-row .hours { text-wrap: balance; }
@@ -468,3 +468,9 @@ html:not(.interactive) .density, .urgent { display: none; }
 @container (max-width: 22rem) {
   .member-info .status { grid-column: 1 / -1; justify-self: start; }
 }
+
+.review { max-width: 56rem; }
+.review-entry { display: grid; grid-template-columns: minmax(0,1fr); gap: 1rem; }
+.review-entry .document-text:empty { display: none; }
+.review-entry .edit-grid { align-items: start; }
+.review-entry:has(select[name^="task-"] option:checked:not([value="new"],[value="auto"])) .proposed { display: none; }

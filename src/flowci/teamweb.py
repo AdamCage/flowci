@@ -11,7 +11,7 @@ from uuid import uuid4
 
 from aiohttp import web
 
-from flowci import installer
+from flowci import installer, routing
 from flowci.bookstack import BookStackError
 from flowci.components import PAGE, SOURCES, action, duration, icon, marker, message, option, person, url
 from flowci.tasks import TaskError
@@ -45,6 +45,7 @@ class TeamRoutes:
             app.router.add_post(path, handler)
         app.router.add_get("/reports", self._reports)
         app.router.add_get("/agents", self._agents)
+        app.router.add_post("/agents/retry", self._retry)
         app.router.add_get("/worklog.py", self._client)
         app.router.add_post("/v1/worklogs", self._receive)
         app.router.add_post(r"/tasks/{task_id:[0-9]+}/results", self._result)
@@ -117,19 +118,41 @@ class TeamRoutes:
         style = " can-edit" if page.admin else ""
         return page.render("team", "Команда", notice + f'<ul class="plain directory{style}">{rows}</ul>')
 
+    async def _retry(self, request):
+        if not request[PAGE].admin:
+            raise web.HTTPForbidden()
+        self._delivery.signal.set()
+        raise web.HTTPSeeOther("/agents?retry=1")
+
     async def _agents(self, request):
         page = request[PAGE]
         if "offline" in request.query:
             project = request.query.get("project", "")
-            if project not in page.projects:
+            if project and project not in page.projects:
                 return page.missing("projects", "Проект не найден.")
             platform = request.query.get("platform", "windows")
             body = await asyncio.to_thread(installer.package, page.login, project, request.query.get("agent", "codex"),
-                                           request.query.get("style", "full"), platform)
+                                           request.query.get("style", "full"), platform,
+                                           "project" if project else "global", request.query.get("mode", "offline"),
+                                           f"{request.scheme}://{request.host}")
             return web.Response(body=body, content_type="application/zip", headers={
                 "Content-Disposition": f'attachment; filename="FlowCI-setup-{platform}.zip"',
                 "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
-        return page.render("agents", "Агенты ИИ", installer.panel(page.login, page.project_options("")))
+        panel = installer.panel(page.login, page.project_options(""))
+        if self._delivery.targets:
+            panel += '<section class="guide"><h2>Публикация результатов</h2>'
+            for target, label, port in (("vikunja","Vikunja",3456), ("bookstack","BookStack",8086)):
+                if target not in self._delivery.targets:
+                    continue
+                count = self._team.rows("SELECT count(*) AS n FROM deliveries WHERE target=?", target)[0]["n"]
+                if self._suite:
+                    label = f'<a href="http://{self._suite}:{port}/">{label}</a>'
+                panel += f'<p>{label} · В очереди {count}</p>'
+            if page.admin:
+                panel += (message("Запрошена повторная отправка.") if "retry" in request.query else "")
+                panel += f'<form method="post" action="/agents/retry">{page.hidden}<button class="button secondary">Повторить отправку</button></form>'
+            panel += "</section>"
+        return page.render("agents", "Агенты ИИ", panel)
 
     async def _account(self, request):
         page = request[PAGE]
@@ -168,7 +191,7 @@ class TeamRoutes:
         <label class="check" hidden><input type="checkbox" id="show-passwords">Показать пароли</label>
         <button class="button">Сменить пароль</button></form></section>
         <section><h2>Ключ агента</h2>
-        <p>Для отправки отчётов из рабочей сети задайте <code>FLOWCI_URL</code> и <code>FLOWCI_WORK_TOKEN</code> в окружении агента. Храните ключ вне проекта.</p>
+        <p>Вставьте ключ в установщик на рабочем компьютере. На личном компьютере выберите перенос через JSON.</p>
         <p>Новый ключ заменит предыдущий.</p>
         {notice}<form method="post" class="actions">{page.hidden}<button name="issue" class="button secondary">Выпустить новый ключ</button>
         <button class="button secondary" name="revoke">Отозвать ключ</button></form></section></div>''',
@@ -199,12 +222,37 @@ class TeamRoutes:
         <button class="button">Создать проект</button></form></details><ul class="plain directory">{rows}</ul>''',
                            status=422 if request.method == "POST" else 200)
 
-    async def _batch(self, raw, login, preview=False):
+    async def _batch(self, raw, login, preview=False, fields=None):
         entries = unpack(raw, login)
-        ids = set()
-        if any(e["task_id"] for e in entries):
-            ids = {t.id for t in await self._tasks_store.list_tasks()}
-        return self._team.record(login, entries, ids, preview=preview)
+        return await routing.route(self, login, entries, preview=preview, fields=fields)
+
+    @staticmethod
+    def _review(page, added, controls, raw, total, repeats):
+        rows = []
+        groups = list(page.projects)
+        for entry, (key, title, available, selected) in zip(added, controls):
+            group = entry["project"]
+            choices = "".join(option(str(t.id), f"#{t.id} · {t.title}", selected) for t in available)
+            projects = "".join(option(g, g, group) for g in groups)
+            if group not in groups:
+                projects += option(group, group + " (создать)", group)
+            rows.append(f'''<li class="review-entry"><div class="meta">{entry["date"]} ·
+                {SOURCES[entry["source"]]} · {duration(entry["minutes"])}</div>
+                <div class="document-text">{escape(entry["result"])}</div>
+                <div class="document-text">{escape((entry["topic"]+" "+entry["documentation"]).strip())}</div>
+                <div class="edit-grid"><label>Проект<select name="project-{key}">{projects}</select></label>
+                <label>Задача<select name="task-{key}">{option("auto","Подобрать автоматически",selected)}
+                {option("new","Создать задачу",selected)}{option("none","Оставить в проекте",selected)}{choices}</select></label></div>
+                <label class="proposed">Название для поиска или создания<textarea rows="1" maxlength="180"
+                name="title-{key}">{escape(title)}</textarea></label></li>''')
+        return page.render("import", "Проверка файла", f'''<p>Новых записей — {len(added)} · {total}. Повторов — {repeats}.</p>
+            <p>Проверьте задачи. При смене проекта обновите подбор перед импортом.</p>
+            <form method="post" class="review">{page.hidden}
+            <input type="hidden" name="payload" value="{base64.b64encode(raw).decode()}">
+            <ul class="plain directory">{"".join(rows)}</ul><div class="actions">
+            <button class="button">Импортировать</button>
+            <button class="button secondary" name="review" value="1">Обновить подбор</button>
+            <a class="button secondary" href="/import">Отмена</a></div></form>''')
 
     async def _receive(self, request):
         header = request.headers.get("Authorization", "")
@@ -212,7 +260,7 @@ class TeamRoutes:
         if not login:
             return web.json_response({"error": "unauthorized"}, status=401)
         try:
-            added, duplicates = await self._batch(await request.read(), login)
+            added, duplicates, _ = await self._batch(await request.read(), login)
         except web.HTTPRequestEntityTooLarge:
             return web.json_response({"error": "file_too_large"}, status=413)
         except ValueError as exc:
@@ -228,29 +276,22 @@ class TeamRoutes:
         notice, status = "", 200
         if request.method == "POST":
             data = await request.post()
-            preview = "payload" not in data
+            preview = "payload" not in data or "review" in data
             try:
-                if preview:
+                if "payload" not in data:
                     upload = data.get("file")
                     if not isinstance(upload, web.FileField):
                         raise ValueError("Выберите файл с результатами.")
                     raw = upload.file.read(LIMIT+1)
                 else:
                     raw = base64.b64decode(data["payload"], validate=True)
-                added, repeats = await self._batch(raw, page.login, preview)
+                added, repeats, controls = await self._batch(raw, page.login, preview, data if "payload" in data else None)
             except ValueError as exc:
                 status, notice = 422, message(str(exc), error=True)
             else:
                 total = duration(sum(item["minutes"] for item in added))
                 if added and preview:
-                    rows = "".join(f'''<li><div class="meta">{item["date"]} · {escape(item["project"])} ·
-                        {SOURCES[item["source"]]} · {duration(item["minutes"])} {("#"+str(item["task_id"])) if item["task_id"] else ""}</div>
-                        <div class="document-text">{escape(item["result"])}</div><p class="document-text">{escape(item["topic"])} {escape(item["documentation"])}</p></li>'''
-                        for item in added)
-                    return page.render("import", "Проверка файла", f'''<p>Новых записей — {len(added)} · {total}. Повторов — {repeats}.</p>
-                        <ul class="plain directory">{rows}</ul><form class="actions" method="post">
-                        {page.hidden}<input type="hidden" name="payload" value="{base64.b64encode(raw).decode()}">
-                        <button class="button">Импортировать</button><a class="button secondary" href="/import">Отмена</a></form>''')
+                    return self._review(page, added, controls, raw, total, repeats)
                 notice = message(f"Добавлено записей — {len(added)} ({total}). Пропущено повторов — {repeats}.")
                 notice += f'<a href="/reports?login={page.login}">Открыть мой отчёт</a>'
         return page.render("import", "Импорт результатов", notice + f'''

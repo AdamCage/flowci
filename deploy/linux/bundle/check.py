@@ -42,7 +42,7 @@ def configure():
             file.write(f"{key}={value or ''}\n")
 
 
-def ready():
+def ready(updated=False):
     settings = dotenv_values(".env")
     password = settings["FLOWCI_WEB_PASSWORD"]
     port = settings.get("FLOWCI_INGEST_PORT") or "8787"
@@ -54,6 +54,14 @@ def ready():
             with opener.open(url + "/health", timeout=2) as response:
                 if json.load(response).get("ok") is not True:
                     raise ValueError()
+            if updated:
+                # The administrator may have replaced the bootstrap password.
+                try:
+                    opener.open(url + "/tasks", timeout=4).close()
+                except urllib.error.HTTPError as error:
+                    if error.code == 401:
+                        return
+                raise ValueError()
             request = urllib.request.Request(url + "/tasks", headers={"Authorization": "Basic " + auth})
             with opener.open(request, timeout=4) as response:
                 if b"FlowCI" in response.read():
@@ -65,4 +73,4 @@ def ready():
 
 
 if __name__ == "__main__":
-    {"preflight": preflight, "configure": configure, "ready": ready}[sys.argv[1]]()
+    {"preflight": preflight, "configure": configure, "ready": ready, "updated": lambda: ready(True)}[sys.argv[1]]()

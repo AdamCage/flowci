@@ -1,4 +1,4 @@
-"""Read access to one configured BookStack book."""
+"""Read and publish within to one configured BookStack book."""
 
 from __future__ import annotations
 
@@ -39,7 +39,7 @@ class BookStack:
             base_url=f"{self._url}/api/",
             headers={"Authorization": f"Token {token_id}:{token_secret}", "Accept": "application/json"},
             timeout=httpx.Timeout(10.0),
-            follow_redirects=False,
+            follow_redirects=False, trust_env=False,
         )
 
     @classmethod
@@ -75,6 +75,34 @@ class BookStack:
             if page is not None:
                 pages.append(page)
         return pages[:5]
+
+    async def publish(self, title, markdown, page_id, previous):
+        from flowci.workspace import digest
+        if not page_id:
+            # Recover a committed POST after a timeout, without taking over human pages.
+            items = await self._get("pages", params={"filter[book_id]": self._book_id, "filter[name]":title})
+            if items is None:
+                raise BookStackError("Нет доступа к страницам книги.")
+            match = next((p for p in items["data"] if p["name"] == title and p["book_id"] == self._book_id), None)
+            if match:
+                page_id = match["id"]
+        payload = {"name":title, "markdown":markdown}
+        if page_id:
+            page = await self.read_page(page_id)
+            if not page or page.title.casefold() != " ".join(title.split()).casefold():
+                raise BookStackError("Страница перемещена или переименована.")
+            if page.text == markdown:
+                return page
+            if digest(page.text) != previous:
+                raise BookStackError("Страница изменена вручную.")
+            response = await self._client.put(f"pages/{page_id}", json=payload)
+        else:
+            response = await self._client.post("pages", json=dict(payload,book_id=self._book_id))
+        response.raise_for_status()
+        page = await self.read_page(response.json()["id"])
+        if not page:
+            raise BookStackError("Не удалось проверить сохранённую страницу.")
+        return page
 
     async def read_page(self, page_id: int) -> BookStackPage | None:
         data = await self._get(f"pages/{page_id}")
