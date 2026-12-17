@@ -4,10 +4,20 @@ from base64 import b64encode
 from datetime import date
 from hashlib import sha256
 from html import escape
+from pathlib import Path
 from urllib.parse import urlencode
 
 from aiohttp import web
 
+
+def _asset_url(extension: str) -> str:
+    # Compute once at startup, including for offline upgrades with a warm browser cache.
+    content = Path(__file__).with_name(f"webui.{extension}").read_bytes()
+    return f"/assets/flowci.{extension}?v={sha256(content).hexdigest()[:16]}"
+
+
+CSS_URL = _asset_url("css")
+JS_URL = _asset_url("js")
 PAGE = web.RequestKey("page") if hasattr(web, "RequestKey") else "page"
 # Chromium needs both documents to opt in before the first render, even on a cold CSS cache.
 _TRANSITION = "@view-transition { navigation: auto; }"
@@ -129,8 +139,8 @@ class Page:
         account = person(self.members[self.login]["name"], True)
         html = f'''<!doctype html>
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<style>{_TRANSITION}</style><link rel="icon" href="/assets/flowci.svg"><title>{title} · FlowCI</title><link rel="stylesheet" href="/assets/flowci.css">
-<script src="/assets/flowci.js" defer blocking="render"></script></head>
+<style>{_TRANSITION}</style><link rel="icon" href="/assets/flowci.svg"><title>{title} · FlowCI</title><link rel="stylesheet" href="{CSS_URL}">
+<script src="{JS_URL}" defer blocking="render"></script></head>
 <body><a class="skip" href="#content">К содержимому</a><div class="workspace">
 <aside class="rail"><div class="rail-content"><a class="brand" href="/tasks"><svg aria-hidden="true" viewBox="0 0 32 32">
 <path fill="#88dcc1" d="M1 11 8 3h24l-7 8Z"/><path fill="#00a676" d="m1 21 7-8h16l-7 8Z"/>

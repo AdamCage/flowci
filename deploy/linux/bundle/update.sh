@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Upgrade the bundled 0.3.0, 0.4.0 or 0.5.0 service. No network or new dependencies.
+# Upgrade the bundled 0.3.0, 0.4.0, 0.5.0 or 0.6.0 service. No network or new dependencies.
 set -euo pipefail
 umask 077
 cd "$(dirname "$0")"
@@ -10,7 +10,7 @@ error() { echo "FlowCI — $*" >&2; exit 1; }
 sha256sum --check --quiet SHA256SUMS
 [[ -x $dest/runtime/bin/python3.12 && -f $dest/.env && -f /var/lib/flowci/flowci.db ]] ||
     error 'Не найдена стандартная установка FlowCI. Изменений нет.'
-grep -Eqx 'version = "0[.][345][.]0"' "$dest/pyproject.toml" || error 'Этот пакет обновляет версии 0.3.0, 0.4.0 и 0.5.0.'
+grep -Eqx 'version = "0[.][3456][.]0"' "$dest/pyproject.toml" || error 'Этот пакет обновляет версии 0.3.0, 0.4.0, 0.5.0 и 0.6.0.'
 cmp -s requirements.lock "$dest/requirements.lock" || error 'Состав пакетов отличается. Проверьте версию установки.'
 systemctl is-active --quiet flowci.service || error 'Сначала запустите службу FlowCI.'
 export PYTHONPATH="$base/src:$dest/vendor"
@@ -18,7 +18,7 @@ export PYTHONPATH="$base/src:$dest/vendor"
 from dotenv import dotenv_values
 from flowci import __main__, __version__
 from pathlib import Path
-assert __version__ == '0.6.0'
+assert __version__ == '0.6.1'
 if dotenv_values('/opt/flowci/.env').get('FLOWCI_DATA_DIR') != '/var/lib/flowci':
     raise SystemExit('Нестандартный каталог данных. Обновление отменено.')
 if Path('/opt/flowci/src').is_symlink():
@@ -56,4 +56,4 @@ runtime/bin/python3.12 -B check.py updated
 systemctl is-active --quiet flowci.service
 trap - EXIT
 rm -rf -- "$staging"
-echo 'FlowCI обновлён до 0.6.0. Служба запущена.'
+echo 'FlowCI обновлён до 0.6.1. Служба запущена.'

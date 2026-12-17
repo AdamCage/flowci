@@ -481,7 +481,12 @@ html:not(.interactive) .density, .urgent { display: none; }
 .wordmark img { margin-right: .65rem; }
 .wordmark span { color: var(--deep-green); }
 .signin-main .button { margin-top: .5rem; width: 100%; justify-content: center; }
-.signin-main p { color: var(--muted); font-size: .94rem; }
+.signin-main p { color: var(--muted); font-size: .94rem; margin-bottom: 0; }
+@media (max-height: 32rem) {
+  .signin { padding-block: var(--space-4); }
+  .wordmark { margin-bottom: var(--space-6); }
+  .signin-main .edit-form { margin-block: var(--space-4); }
+}
 .profile-id form { margin-left: auto; }
 .wizard { width: min(100%, 34rem); overflow-wrap: anywhere; }
 .wizard section { border-block: 1px solid var(--line); padding-block: 1rem; }

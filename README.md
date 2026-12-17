@@ -4,9 +4,9 @@
 
 Для Linux x86_64 доступны [единый автономный комплект с Vikunja и BookStack](deploy/linux/suite/INSTALL.md) и [отдельный пакет FlowCI](deploy/linux/bundle/INSTALL.md). В обоих случаях достаточно systemd и доступа root по SSH. Для установки из исходников следуйте инструкции ниже.
 
-### Версия 0.6.0
+### Версия 0.6.1
 
-- [Обновление с 0.5.0 и установка отдельного FlowCI](deploy/linux/bundle/INSTALL.md)
+- [Обновление с 0.5.0 или 0.6.0 и установка отдельного FlowCI](deploy/linux/bundle/INSTALL.md)
 - [Вход, привязка репозиториев и учёт работы с агентами](docs/0.6.0/guide.md)
 - [Сборка установщиков для Windows и macOS](deploy/desktop/README.md)
 

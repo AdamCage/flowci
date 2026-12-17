@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 
 from aiohttp import web
 
-from flowci.components import HEADERS, _TRANSITION, message
+from flowci.components import CSS_URL, HEADERS, _TRANSITION, message
 from flowci.workspace import digest
 
 COOKIE = "flowci_session"
@@ -73,7 +73,7 @@ async def login(request, team, limit):
     html = f'''<!doctype html><html lang="ru"><head><meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <style>{_TRANSITION}</style><title>Вход · FlowCI</title><link rel="icon" href="/assets/flowci.svg">
-    <link rel="stylesheet" href="/assets/flowci.css"></head>
+    <link rel="stylesheet" href="{CSS_URL}"></head>
     <body class="signin"><main class="signin-main">
     <div class="wordmark"><img width="42" height="42" alt="" src="/assets/flowci.svg">Flow<span>CI</span></div>
     <h1>Вход в FlowCI</h1>{error}

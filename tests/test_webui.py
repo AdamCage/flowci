@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import re
 from dataclasses import replace
+from hashlib import sha256
 from unittest.mock import AsyncMock
 
 import pytest
@@ -35,6 +36,21 @@ def _form_value(html: str, name: str) -> str:
     field = re.search(rf'name="{name}" value="([^"]*)"', html)
     assert field is not None
     return field.group(1)
+
+
+@pytest.mark.asyncio
+async def test_browser_assets_follow_deployed_content(workspace) -> None:
+    client, _, _ = workspace
+    login = await (await client.get("/login")).text()
+    tasks = await (await client.get("/tasks", headers=_AUTH)).text()
+    for extension in ("css", "js"):
+        path = f"/assets/flowci.{extension}"
+        content = await (await client.get(path)).read()
+        url = f"{path}?v={sha256(content).hexdigest()[:16]}"
+        assert url in tasks
+        assert await (await client.get(url)).read() == content
+        if extension == "css":
+            assert url in login and b".signin-main" in content
 
 
 @pytest.mark.asyncio
