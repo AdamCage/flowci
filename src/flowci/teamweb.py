@@ -11,6 +11,7 @@ from uuid import uuid4
 
 from aiohttp import web
 
+from flowci import __version__
 from flowci import catalog, installer, routing
 from flowci.bookstack import BookStackError
 from flowci.components import PAGE, SOURCES, action, duration, icon, marker, message, option, person, url
@@ -138,8 +139,9 @@ class TeamRoutes:
                                            f"{request.scheme}://{request.host}",
                                            catalog.snapshot(self._team.directory(), offline=True))
             extension, mime = installer.PLATFORMS[platform]
+            filename = f"FlowCI-{__version__}.{extension}" if platform != "linux" else "FlowCI.zip"
             return web.Response(body=body, content_type=mime, headers={
-                "Content-Disposition": f'attachment; filename="FlowCI.{extension}"',
+                "Content-Disposition": f'attachment; filename="{filename}"',
                 "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
         panel = installer.panel(page.login, page.project_options(""))
         if self._delivery.targets:

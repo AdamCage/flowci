@@ -488,7 +488,8 @@ html:not(.interactive) .density, .urgent { display: none; }
   .signin-main .edit-form { margin-block: var(--space-4); }
 }
 .profile-id form { margin-left: auto; }
-.wizard { width: min(100%, 34rem); overflow-wrap: anywhere; }
+@keyframes wizard-enter { from { transform: translateY(18px); } }
+.wizard { width: min(100%, 34rem); overflow-wrap: anywhere; animation-name: wizard-enter; }
 .wizard section { border-block: 1px solid var(--line); padding-block: 1rem; }
 .wizard section p { margin: .25rem 0 0; }
 .wizard .actions .button { flex: 1 1 9rem; }

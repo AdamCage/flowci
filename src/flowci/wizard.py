@@ -1,15 +1,18 @@
 """One-use loopback wizard shared by the Windows and macOS launchers."""
+from base64 import b64encode
 from html import escape
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
+import os
 from pathlib import Path
 import platform
 import re
 import secrets
+import subprocess
 import shutil
+import signal
 import sys
 import tempfile
-import threading
 import time
 from urllib.parse import parse_qs, urlsplit
 import webbrowser
@@ -18,6 +21,37 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import project_setup as setup
 import worklog
+
+
+def data_url(name, mime):
+    payload = b64encode((HERE / name).read_bytes()).decode("ascii")
+    return f"data:{mime};base64,{payload}"
+
+
+def appearance():
+    # The last POST is the final request before shutdown. No page depends on
+    # a running server for its stylesheet, logo, favicon or fonts.
+    css = (HERE / "webui.css").read_text(encoding="utf-8")
+    for alphabet in ("latin", "cyrillic"):
+        name = f"manrope-{alphabet}.woff2"
+        css = css.replace("/assets/" + name, data_url(name, "font/woff2"))
+    return css, data_url("flowci.svg", "image/svg+xml")
+
+
+def open_window(url):
+    if sys.platform == "win32":
+        for browser in ("Microsoft/Edge/Application/msedge.exe", "Google/Chrome/Application/chrome.exe"):
+            for key in ("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"):
+                base = os.environ.get(key)
+                if base and (Path(base) / browser).is_file():
+                    try:
+                        subprocess.Popen([str(Path(base) / browser), "--app=" + url, "--window-size=680,820"])
+                        return
+                    except OSError:
+                        continue
+        os.startfile(url)
+    elif not webbrowser.open(url):
+        raise OSError("Не удалось открыть мастер FlowCI.")
 
 
 def mac_python():
@@ -41,6 +75,7 @@ def install_runtime():
 class Wizard(HTTPServer):
     def __init__(self, profile):
         super().__init__(("127.0.0.1", 0), Handler)
+        self.css, self.logo = appearance()
         self.profile = profile
         self.host = "127.0.0.1:" + str(self.server_port)
         self.path = "/" + secrets.token_urlsafe(32)
@@ -95,27 +130,22 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
 
-    def send(self, raw, mime):
+    def send(self, raw, nonce):
         self.send_response(200)
-        self.send_header("Content-Type", mime)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(raw)))
         self.send_header("Referrer-Policy", "same-origin")
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'self'; img-src 'self'; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+        self.send_header("Content-Security-Policy", f"default-src 'none'; style-src 'nonce-{nonce}'; img-src data:; font-src data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
         self.end_headers()
         self.wfile.write(raw)
 
     def do_GET(self):
-        assets = {"flowci.svg":"image/svg+xml", "webui.css":"text/css",
-                  "manrope-cyrillic.woff2":"font/woff2", "manrope-latin.woff2":"font/woff2"}
         if self.headers.get("Host") != self.server.host:
             return self.send_error(403)
         if self.path == self.server.path:
             return self.render()
-        if self.path.startswith("/assets/") and self.path[8:] in assets:
-            name = self.path[8:]
-            return self.send((HERE/name).read_bytes(), assets[name])
         self.send_error(404)
 
     def do_POST(self):
@@ -153,17 +183,18 @@ class Handler(BaseHTTPRequestHandler):
         mode = "Автоотправка в рабочей сети" if online else "Личный компьютер · локальный JSON"
         editors = {"all":"Cursor, Codex и OpenCode", "codex":"Codex", "cursor":"Cursor", "opencode":"OpenCode"}
         title = finished or "Подключение агента"
+        nonce = secrets.token_urlsafe(24)
         body = f"""<!doctype html><html lang="ru"><head><meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
-        <title>{title} · FlowCI</title><link rel="icon" href="/assets/flowci.svg">
-        <link rel="stylesheet" href="/assets/webui.css"></head><body class="signin">
-        <main class="signin-main wizard"><div class="wordmark"><img width="42" height="42" alt="" src="/assets/flowci.svg">Flow<span>CI</span></div>
+        <title>{title} · FlowCI</title><link rel="icon" href="{s.logo}">
+        <style nonce="{nonce}">{s.css}</style></head><body class="signin">
+        <main class="signin-main wizard"><div class="wordmark"><img width="42" height="42" alt="" src="{s.logo}">Flow<span>CI</span></div>
         <h1>{title}</h1>"""
         if finished:
             if finished == "Агент подключён":
                 body += "<p>Откройте новую сессию в редакторе и разрешите запуск хука FlowCI, если появится запрос.</p>"
                 body += "<p>После первой задачи проверьте раздел «Отчёты».</p>" if online else "<p>В конце дня попросите агента подготовить файл для FlowCI.</p>"
-            body += "<p>Можно закрыть эту вкладку.</p>"
+            body += "<p>Теперь можно закрыть окно.</p>"
         else:
             body += f"""<p>{escape(profile['login'])} · {editors[profile['agent']]}</p>
             <form method="post" class="edit-form"><section><strong>{escape(profile["project"] or "Все текущие и будущие проекты")}</strong><p>{mode}</p></section>"""
@@ -188,7 +219,7 @@ class Handler(BaseHTTPRequestHandler):
             if ready:
                 body += '<button name="install" value="1" class="button">Установить</button>'
             body += '<button class="button secondary" name="cancel" value="1" formnovalidate>Отмена</button></div></form>'
-        self.send((body+"</main></body></html>").encode(), "text/html; charset=utf-8")
+        self.send((body+"</main></body></html>").encode(), nonce)
 
 
 if __name__ == "__main__":
@@ -198,6 +229,14 @@ if __name__ == "__main__":
         raise ValueError("Проверьте имя пользователя.")
     with Wizard(profile) as wizard:
         end = time.monotonic() + 900
-        threading.Thread(target=webbrowser.open, args=("http://"+wizard.host+wizard.path,), daemon=True).start()
+        url = "http://" + wizard.host + wizard.path
+        if sys.argv[2:] == ["--embedded"]:
+            # Finish any active file writes before the parent removes the runtime.
+            signal.signal(signal.SIGTERM, lambda *_: setattr(wizard, "done", True))
+            print(url, flush=True)
+        else:
+            open_window(url)
         while not wizard.done and time.monotonic() < end:
             wizard.handle_request()
+        if not wizard.done:
+            sys.exit(2)

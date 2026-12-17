@@ -23,7 +23,7 @@ def package(login, project, agent, style, platform, scope="project", mode="offli
         profile["catalog"] = catalog or []
     raw = json.dumps(profile, ensure_ascii=False).encode()
     if platform != "linux" and not (DESKTOP / ("setup.dmg" if platform == "mac" else "launcher.exe")).is_file():
-        raise ValueError("На сервере нет файлов установщика. Установите полный пакет обновления 0.6.0.")
+        raise ValueError("На сервере нет файлов установщика. Установите актуальное обновление FlowCI.")
     if platform == "mac":
         marker = b"FLOWCI-PROFILE-060".ljust(2**20, b" ")
         if len(raw) > len(marker):
@@ -85,11 +85,11 @@ def panel(login, projects):
         <small>Установщик для {escape(login)}. Личного ключа в нём нет.</small></form>
         <h2>Подключение</h2>
         <ol class="setup-steps">
-        <li><strong id="launcher">Запустите FlowCI.exe.</strong> При подключении одного проекта выберите его папку.</li>
+        <li><strong id="launcher">Запустите скачанный файл EXE.</strong> При подключении одного проекта выберите его папку.</li>
         <li>На рабочем компьютере проверьте адрес и вставьте <a href="/account">ключ из профиля</a>. Для личного компьютера ключ не нужен.</li>
         <li>Подтвердите изменения и откройте новую сессию. Разрешите хук, если редактор запросит подтверждение.</li></ol>
         <details><summary>Системные требования и файлы</summary>
-        <p>Windows x64 и macOS 12+ (Intel и Apple Silicon) включают Python. Мастер откроется в браузере на этом компьютере. На Linux нужны Python 3.11+ и Tk.</p>
+        <p>Windows x64 и macOS 12+ (Intel и Apple Silicon) включают Python. На Mac мастер откроется в окне FlowCI. На Windows он использует отдельное окно Edge или Chrome, а при их отсутствии откроет браузер по умолчанию. На Linux нужны Python 3.11+ и Tk.</p>
         <p>Для всех проектов хук, навык и клиент устанавливаются в домашней папке пользователя. Для личного компьютера справочник включает только разрешённые администратором проекты. В режиме одного проекта клиент хранится в .flowci/local. Ключ остаётся в личной папке .flowci/connections.</p></details>
         <h2>Отчёт с личного компьютера</h2>
         <p>Попросите агента подвести итоги за день. Перенесите JSON в рабочую сеть и <a href="/import">проверьте проекты и задачи перед импортом</a>.</p></section>'''

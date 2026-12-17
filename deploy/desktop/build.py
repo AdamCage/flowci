@@ -1,5 +1,7 @@
 """Build the offline desktop launchers on macOS, with verified local runtimes."""
 import hashlib
+import struct
+from io import BytesIO
 import os
 from pathlib import Path
 import plistlib
@@ -32,7 +34,27 @@ def icons(tmp):
         y = 8 + 9*i
         draw.polygon([(a*25+12,b*25+12) for a,b in [(7,y+6),(11,y),(x,y),(x-4,y+6)]],
                      "#00b784" if i == 1 else "#88dcc1")
-    im.save(tmp/"app.ico", sizes=[(i,i) for i in [16,24,32,48,64,128,256]])
+    # Explorer and classic shell icon readers expect 32-bit DIBs with an AND
+    # mask at small sizes. Keep PNG compression only for the 256px resource.
+    sizes = [16, 20, 24, 32, 40, 48, 64, 96, 128, 256]
+    directory = bytearray(struct.pack("<HHH", 0, 1, len(sizes)))
+    pixels = bytearray()
+    for size in sizes:
+        frame = im.resize((size, size), Image.Resampling.LANCZOS)
+        buf = BytesIO()
+        if size == 256:
+            frame.save(buf, "PNG")
+        else:
+            stride = (size + 31) // 32 * 4
+            buf.write(struct.pack("<IiiHHIIiiII", 40, size, size*2, 1, 32, 0, size*size*4, 0, 0, 0, 0))
+            buf.write(frame.tobytes("raw", "BGRA", 0, -1))
+            mask = frame.getchannel("A").point(lambda a: 255 if a == 0 else 0, mode="1")
+            buf.write(mask.tobytes("raw", "1", stride, -1))
+        data = buf.getvalue()
+        directory.extend(struct.pack("<BBBBHHII", size % 256, size % 256, 0, 0, 1, 32,
+                                     len(data), 6 + 16 * len(sizes) + len(pixels)))
+        pixels.extend(data)
+    (tmp/"app.ico").write_bytes(directory + pixels)
     im.save(tmp/"app.icns")
 
 
@@ -50,7 +72,8 @@ def build(tmp, cache):
     resources.mkdir(parents=True)
     (contents/"MacOS").mkdir()
     (contents/"Info.plist").write_bytes(plistlib.dumps(dict(CFBundleExecutable="FlowCI",
-        CFBundleIdentifier="org.flowci.agent-setup", CFBundleName="FlowCI", CFBundleVersion="0.6.0",
+        CFBundleIdentifier="org.flowci.agent-setup", CFBundleName="FlowCI", CFBundleVersion="0.6.2",
+        CFBundleShortVersionString="0.6.2", NSAppTransportSecurity=dict(NSAllowsLocalNetworking=True),
         CFBundlePackageType="APPL", CFBundleIconFile="app.icns", LSMinimumSystemVersion="12.0")))
     shutil.copyfile(tmp/"app.icns", resources/"app.icns")
     for name, sha in RUNTIMES.items():
@@ -60,13 +83,22 @@ def build(tmp, cache):
     for name in ("worklog.py","webui.css","flowci.svg","wizard.py","project_setup.py","skills/flowci-report/SKILL.md",
                  "fonts/manrope-cyrillic.woff2","fonts/manrope-latin.woff2","fonts/OFL-Manrope.txt"):
         shutil.copyfile(SRC/name, resources/Path(name).name)
-    run("clang", "-framework", "Cocoa", "-arch", "x86_64", "-arch", "arm64", "-mmacosx-version-min=12.0",
+    run("clang", "-framework", "Cocoa", "-framework", "WebKit", "-arch", "x86_64", "-arch", "arm64", "-mmacosx-version-min=12.0",
         "-fobjc-arc", HERE/"main.m", "-o", contents/"MacOS/FlowCI")
     run("codesign", "--force", "--sign", "-", app)
     # Personalize only this fixed-size file outside the signed application on Linux.
     (volume/".flowci-profile").write_bytes(b"FLOWCI-PROFILE-060".ljust(2**20, b" "))
-    run("hdiutil", "create", "-ov", "-fs", "HFS+", "-volname", "FlowCI",
-        "-srcfolder", volume, "-format", "UDRW", OUT/"setup.dmg")
+    run("hdiutil", "makehybrid", "-ov", "-hfs", "-hfs-volume-name", "FlowCI 0.6.2",
+        "-hfs-openfolder", volume, "-o", OUT/"setup.dmg", volume)
+    # makehybrid adds Finder position metadata to resource files. Remove that
+    # build artifact on our new volume, then verify the sealed application.
+    mount = tmp/"mounted"
+    run("hdiutil", "attach", "-readwrite", "-nobrowse", "-mountpoint", mount, OUT/"setup.dmg")
+    try:
+        run("xattr", "-rd", "com.apple.FinderInfo", mount/"FlowCI.app")
+        run("codesign", "--verify", "--deep", "--strict", mount/"FlowCI.app")
+    finally:
+        run("hdiutil", "detach", mount)
     blob = (OUT/"setup.dmg").read_bytes()
     assert blob.count((volume/".flowci-profile").read_bytes()) == 1
 

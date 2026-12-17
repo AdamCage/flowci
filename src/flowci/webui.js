@@ -199,7 +199,7 @@ if ('onpagereveal' in window) {
 const platform = select('#platform');
 if (platform) {
   platform.value = /Mac/i.test(navigator.platform) ? 'mac' : /Linux/i.test(navigator.platform) ? 'linux' : 'windows';
-  const launchers = {windows:'Запустите FlowCI.exe.', mac:'Откройте FlowCI.dmg и запустите FlowCI прямо из образа.', linux:'Распакуйте ZIP и откройте FlowCI.sh.'};
+  const launchers = {windows:'Запустите скачанный файл EXE.', mac:'Откройте файл DMG. В Finder выберите диск FlowCI и дважды нажмите приложение FlowCI.', linux:'Распакуйте ZIP и откройте FlowCI.sh.'};
   const showFile = () => { select('#launcher').textContent = launchers[platform.value]; };
   platform.addEventListener('change', showFile);
   showFile();

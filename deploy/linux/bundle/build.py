@@ -10,7 +10,7 @@ from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[3]
 CACHE = ROOT / "data/linux-build"
-OUT = ROOT / "dist/flowci-0.6.1-linux-x86_64-offline.tar.gz"
+OUT = ROOT / "dist/flowci-0.6.2-linux-x86_64-offline.tar.gz"
 
 
 def public_metadata(entry):
@@ -91,7 +91,7 @@ if __name__ == "__main__":
         command = (update / "INSTALL.md").read_text().split("```bash\n")[2].split("```")[0]
         (update / "SSH.txt").write_text(command)
         checksums(update)
-        patch = OUT.with_name("flowci-0.6.1-update.tar.gz")
+        patch = OUT.with_name("flowci-0.6.2-update.tar.gz")
         with tarfile.open(patch, "w:gz") as tar:
             tar.add(update, arcname="flowci", filter=public_metadata)
     print(sha(OUT), OUT)
