@@ -15,6 +15,7 @@ from uuid import uuid4
 
 from aiohttp import BasicAuth, web
 
+from flowci import webauth
 from flowci.bookstack import BookStack, BookStackError
 from flowci.delivery import Delivery
 from flowci.config import Settings, resolve_timezone
@@ -56,6 +57,11 @@ class FlowCIWeb(TeamRoutes):
         if self._delivery.targets:
             app.cleanup_ctx.append(self._delivery.lifetime)
         app.router.add_get("/", self._home)
+        app.router.add_get("/login", self._login)
+        app.router.add_post("/login", self._login)
+        app.router.add_post("/logout", self._logout)
+        app.router.add_get("/assets/flowci.svg", self._icon)
+        app.router.add_get("/favicon.ico", self._icon)
         app.router.add_get("/assets/flowci.js", self._js)
         app.router.add_get("/assets/flowci.css", self._css)
         app.router.add_get(r"/assets/{font:manrope-(latin|cyrillic)\.woff2}", self._font)
@@ -70,27 +76,37 @@ class FlowCIWeb(TeamRoutes):
     @web.middleware
     async def _access(self, request: web.Request, handler):
         path = request.path
-        if path in {"/health", "/v1/events", "/v1/worklogs"} or path.startswith("/assets/"):
+        if path in {"/health", "/v1/events", "/v1/worklogs", "/v1/projects", "/favicon.ico"} or path.startswith("/assets/"):
             return await handler(request)
         host = request.host.partition(":")[0].lower()
         local_ip = request.transport.get_extra_info("sockname")[0] if request.transport else None
         if host not in self._hosts and host != local_ip:
             raise web.HTTPForbidden()
-        try:
-            identity = BasicAuth.decode(request.headers.get("Authorization", ""), encoding="utf-8")
-        except ValueError:
-            identity = None
-        valid = False
-        if identity is not None:
-            async with self._auth_limit:
-                valid = await asyncio.to_thread(self._team.authenticate, identity.login, identity.password)
-        if not valid:
+        if path == "/login":
+            return await handler(request)
+        browser = "text/html" in request.headers.get("Accept", "")
+        credential = request.cookies.get(webauth.COOKIE, "")
+        login = webauth.session_login(self._team, credential)
+        if not browser and request.headers.get("Authorization"):
+            login = None
+            try:
+                identity = BasicAuth.decode(request.headers["Authorization"], encoding="utf-8")
+            except ValueError:
+                identity = None
+            if identity:
+                async with self._auth_limit:
+                    if await asyncio.to_thread(self._team.authenticate, identity.login, identity.password):
+                        login, credential = identity.login, identity.password
+        if not login:
+            if browser:
+                target = str(request.rel_url) if request.method == "GET" else "/tasks"
+                raise web.HTTPSeeOther(_query("/login", next=target))
             raise web.HTTPUnauthorized(headers={
                 "WWW-Authenticate": 'Basic realm="FlowCI", charset="UTF-8"',
                 "Cache-Control": "no-store",
             })
-        csrf = hmac.new(self._csrf_key, f"flowci-web-form:{identity.login}:{identity.password}".encode(), sha256).hexdigest()
-        page = request[PAGE] = Page(self._team, identity.login, csrf)
+        csrf = hmac.new(self._csrf_key, f"flowci-web-form:{login}:{credential}".encode(), sha256).hexdigest()
+        page = request[PAGE] = Page(self._team, login, csrf)
         if request.method == "POST":
             try:
                 data = await request.post()
@@ -113,6 +129,15 @@ class FlowCIWeb(TeamRoutes):
                                back=("/tasks", "К задачам"), status=422)
         except BookStackError as exc:
             return page.render("knowledge", "База знаний", _message(str(exc), error=True), status=502)
+
+    async def _login(self, request):
+        return await webauth.login(request, self._team, self._auth_limit)
+
+    async def _logout(self, request):
+        return webauth.logout(request, self._team)
+
+    async def _icon(self, request):
+        return web.FileResponse(Path(__file__).with_name("flowci.svg"))
 
     async def _home(self, request: web.Request) -> web.Response:
         raise web.HTTPSeeOther("/tasks")

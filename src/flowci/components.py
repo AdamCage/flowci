@@ -14,7 +14,7 @@ _TRANSITION = "@view-transition { navigation: auto; }"
 _STYLE_HASH = b64encode(sha256(_TRANSITION.encode()).digest()).decode()
 HEADERS = {
     "Cache-Control": "no-store",
-    "Content-Security-Policy": f"default-src 'none'; script-src 'self'; style-src 'self' 'sha256-{_STYLE_HASH}'; font-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+    "Content-Security-Policy": f"default-src 'none'; script-src 'self'; style-src 'self' 'sha256-{_STYLE_HASH}'; font-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
     "Referrer-Policy": "no-referrer",
     "X-Content-Type-Options": "nosniff",
 }
@@ -98,6 +98,7 @@ class Page:
     def __init__(self, team, login, csrf):
         self.members = team.members()
         self.projects = team.projects()
+        self.pending = team.rows("SELECT count(*) AS n FROM pending_work WHERE login=?", login)[0]["n"]
         self.login = login
         self.admin = bool(self.members[login]["admin"] and self.members[login]["active"])
         self.csrf = csrf
@@ -114,6 +115,8 @@ class Page:
         nav = []
         for key, name in NAV.items():
             current = ' aria-current="page"' if key == section else ""
+            if key == "import" and self.pending:
+                name += f" · {self.pending}"
             if key == "projects":
                 nav.append('<hr>')
             nav.append(f'<a href="/{key}"{current}>{icon(key)}{name}</a>')
@@ -126,7 +129,7 @@ class Page:
         account = person(self.members[self.login]["name"], True)
         html = f'''<!doctype html>
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<style>{_TRANSITION}</style><title>{title} · FlowCI</title><link rel="stylesheet" href="/assets/flowci.css">
+<style>{_TRANSITION}</style><link rel="icon" href="/assets/flowci.svg"><title>{title} · FlowCI</title><link rel="stylesheet" href="/assets/flowci.css">
 <script src="/assets/flowci.js" defer blocking="render"></script></head>
 <body><a class="skip" href="#content">К содержимому</a><div class="workspace">
 <aside class="rail"><div class="rail-content"><a class="brand" href="/tasks"><svg aria-hidden="true" viewBox="0 0 32 32">

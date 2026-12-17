@@ -40,11 +40,16 @@ def record(key, **params):
 async def test_auto_creation_matching_review_and_retries(local):
     raw = worklog.pack("flowci", [record("a"), record("b")])
     planned, _, controls = await local._batch(raw,"flowci",True)
-    assert controls[0][-1] == "new"
+    assert planned[0]["_pending"] and controls[0][-1] == "auto"
     assert not local._team.logs() and "Client" not in local._team.projects()
     assert not await local._tasks_store.list_tasks()
+    assert len((await local._batch(raw,"flowci"))[2]) == 2
+    assert "Client" not in local._team.projects() and not local._team.logs()
+    assert len(local._team.pending("flowci")) == 2
+    local._team.save_project("Client", "")
     results = await asyncio.gather(*(local._batch(raw,"flowci") for _ in range(2)))
     assert sorted(r[1] for r in results) == [0,2]
+    assert not local._team.pending("flowci")
     first, = await local._tasks_store.list_tasks()
     assert {r["task"] for r in local._team.logs()} == {first.id}
     third = worklog.pack("flowci",[record("c",project="client",task_title="ОТЧЁТ за неделю!")])
@@ -78,6 +83,8 @@ def test_active_intervals_do_not_double_count(tmp_path, monkeypatch):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("online",[True,False])
 async def test_all_projects_offline_and_online(tmp_path, local, online):
+    for group in ("One","Shared"):
+        local._team.save_project(group, "")
     home = tmp_path.resolve() / "User name"
     home.mkdir()
     env = dict(PATH=os.environ["PATH"], HOME=str(home), USERPROFILE=str(home))
@@ -107,8 +114,11 @@ install.main()
             assert data["ok"],data["message"]
             return data
         for name in ("One","Two"):
+            # The two repositories share a global installation.
             repo = home / name
             repo.mkdir()
+            resolution = await run("resolve")
+            assert resolution["hint"] == name
             if name == "Two":
                 (repo/".git").mkdir()
                 (repo/".git/config").write_text('[remote "origin"]\nurl = git@example.org:team/Shared.git\n')
@@ -128,6 +138,7 @@ install.main()
 
 @pytest.mark.asyncio
 async def test_delivery_recovers_from_failure(local):
+    local._team.save_project("Client", "")
     worker = local._delivery
     worker.vik = AsyncMock()
     worker.mirror = True
@@ -142,3 +153,130 @@ async def test_delivery_recovers_from_failure(local):
     await worker.drain()
     assert not local._team.rows("SELECT * FROM deliveries")
     assert len(local._team.logs()) == 1
+
+
+def test_repository_identity_and_context(tmp_path, monkeypatch):
+    folder = tmp_path / "applications"
+    git = folder / ".git"
+    git.mkdir(parents=True)
+    (git/"config").write_text('[remote "origin"]\n url = https://user:example@GIT.EXAMPLE/team/backend.git?token=redacted\n')
+    repo, name = worklog.identity(folder)
+    assert name == "backend" and repo == worklog.repo_key("git.example/team/backend")
+    assert worklog.canonical_repo("git@git.example:team/backend.git") == "git.example/team/backend"
+    assert worklog.canonical_repo("ssh://git@git.example:2222/team/backend.git") == "git.example:2222/team/backend"
+    (folder/"README.md").write_text("Оформление заявок. Кредитный конвейер")
+    (folder/"AGENTS.md").write_text("Редактируй документы")
+    monkeypatch.setattr(worklog, "GLOBAL", True)
+    monkeypatch.setattr(worklog, "ROOT", folder)
+    first = dict(name="Кредитный конвейер", description="Оформление заявок", aliases=[], repositories=[], saved=[])
+    second = dict(name="Архив", description="", aliases=[], repositories=[], saved=[])
+    profile = dict(catalog=[first, second],login="anna",mode="offline")
+    res = worklog.resolve(profile)
+    assert res["suggestions"] == [first["name"]] and not res["project"]
+    assert "example@" not in str(res) and "README.md" in res["context"]
+    second["aliases"] = ["applications"]
+    assert worklog.resolve(profile)["project"] == "Архив"
+    first["aliases"] = ["BACKEND"]
+    assert worklog.resolve(profile)["reason"] == "ambiguous"
+    second["repositories"] = [repo]
+    assert worklog.resolve(profile)["reason"] == "repositories"
+    first["saved"] = [repo]
+    assert worklog.resolve(profile)["project"] == first["name"]
+
+
+@pytest.mark.asyncio
+async def test_pending_memory_and_explicit_confirmation(local):
+    team = local._team
+    team.save_project("Заявки", "Внутреннее описание")
+    team.save_project("Архив", "")
+    team.configure("Заявки", aliases="credit-api\nКК", repositories="git@host:team/front.git",
+                   portable=True, summary="Для оформления")
+    key = worklog.repo_key("git/other/api")
+    raw = worklog.pack("flowci", [record("first",repo=key,hint="api",decision="auto")])
+    for _ in range(2):
+        added, _, held = await local._batch(raw,"flowci")
+        assert not added and len(held) == 1
+    assert len(team.pending("flowci")) == 1 and not team.pending("ira")
+    assert not team.logs() and not await local._tasks_store.list_tasks()
+    k = digest("first")[:24]
+    chosen = {"project-"+k:"Заявки", "task-"+k:"auto", "remember-"+k:"yes"}
+    await local._batch(raw, "flowci", fields=chosen)
+    assert not team.pending("flowci")
+    assert (await local._batch(raw,"flowci"))[1] == 1
+    team.save_member("ira","Ирина","test-password",create=True)
+    for i, fields in enumerate([dict(repo=key, hint="unknown"), dict(project="КК"),
+                                dict(repo=worklog.repo_key("host/team/front"),hint="front")]):
+        res = await local._batch(worklog.pack("ira",[record(str(i),**fields)]),"ira")
+        assert res[0][0]["project"] == "Заявки"
+    assert len(await local._tasks_store.list_tasks()) == 1
+    explicit = worklog.pack("ira",[record("once", repo=key,project="Архив",decision="manual")])
+    assert (await local._batch(explicit,"ira"))[0][0]["project"] == "Архив"
+    other = worklog.pack("ira",[record("later",repo=key,project="Заявки",decision="defer")])
+    assert (await local._batch(other,"ira"))[2]
+    new = worklog.pack("ira",[record("create",project="Новый",decision="create")])
+    await local._batch(new,"ira",preview=True)
+    assert "Новый" not in team.projects()
+    await local._batch(new,"ira",fields={})
+    assert "Новый" not in team.projects()
+    k = digest("create")[:24]
+    await local._batch(new,"ira",fields={"confirm-"+k:"yes","create-"+k:"Новый"})
+    assert "Новый" in team.projects()
+    assert len(team.pending("ira")) == 1
+
+
+@pytest.mark.asyncio
+async def test_catalog_permissions_and_portable_profile(local):
+    from flowci.catalog import snapshot
+    team=local._team
+    team.save_project("Заявки", "internal_only")
+    team.configure("Заявки", aliases="credit-api", repositories="https://user:password@host.lan/dev/front.git",
+                   portable=True, summary="public_description")
+    with pytest.raises(ValueError):
+        team.configure("FlowCI", repositories="git@host.lan:dev/front.git")
+    directory = team.directory()
+    assert "password" not in str(directory)
+    app = create_app(None, "test", configure_ui=local.register)
+    async with TestClient(TestServer(app)) as client:
+        assert (await client.get("/v1/projects")).status == 401
+        headers = {"Authorization":"Bearer "+team.rotate_token("flowci")}
+        response = await (await client.get("/v1/projects", headers=headers)).json()
+        assert response["projects"] == snapshot(directory)
+        team.rotate_token("flowci", revoke=True)
+        assert (await client.get("/v1/projects",headers=headers)).status == 401
+    raw = installer.package("anna","","all","full","linux","global","offline",catalog=snapshot(directory,True))
+    with ZipFile(BytesIO(raw)) as archive:
+        profile = archive.read("FlowCI-setup/profile.json")
+    assert b"internal_only" not in profile and b"host.lan" not in profile and b"public_description" in profile
+    assert [r["name"] for r in json.loads(profile)["catalog"]] == ["Заявки"]
+
+
+@pytest.mark.asyncio
+async def test_browser_login_logout_and_revocation(local):
+    import re
+    from aiohttp import CookieJar
+    team = local._team
+    team.save_member("ira","Ирина","member-pass",create=True)
+    app=create_app(None,"test",configure_ui=local.register)
+    async with TestClient(TestServer(app),cookie_jar=CookieJar(unsafe=True),headers={"Accept":"text/html"}) as client:
+        def csrf(html):
+            return re.search('name="csrf" value="([^"]+)"',html)[1]
+        async def signin():
+            login = await client.get("/reports")
+            assert login.url.path == "/login" and not login.headers.get("WWW-Authenticate")
+            data = dict(login="ira",password="member-pass",csrf=csrf(await login.text()),next="/reports")
+            assert (await client.post("/login", data=data|{"csrf":"invalid"})).status == 403
+            assert (await client.post("/login",data=data|{"password":"wrong"})).status == 401
+            good = await client.post("/login",data=data)
+            assert good.url.path == "/reports" and good.status == 200
+            assert "HttpOnly" in good.history[0].headers["Set-Cookie"]
+            await good.read()
+        assert (await client.get("/assets/flowci.svg")).status == 200
+        await signin()
+        token=csrf(await (await client.get("/account")).text())
+        assert (await client.post("/logout",data={"csrf":"invalid"})).status == 403
+        assert (await client.post("/logout",data={"csrf":token})).url.path == "/login"
+        assert not team.rows("SELECT * FROM web_sessions")
+        await signin()
+        team.change_password("ira","member-pass","new-password","new-password")
+        assert (await client.get("/account")).url.path == "/login"
+        assert not team.rows("SELECT * FROM web_sessions")

@@ -287,7 +287,7 @@ async def test_offline_installer_and_project_chat_export(webapp, tmp_path):
     ui._team.save_member("ira", "Ирина", "member-password", create=True)
     name = 'API "v2" <script>'
     ui._team.save_project(name, "")
-    request = dict(project=name, offline="1", agent="all", style="brief", platform="mac")
+    request = dict(project=name, offline="1", agent="all", style="brief", platform="linux")
     assert (await client.get("/agents", params=request)).status == 401
     assert (await client.get("/agents?project=missing&offline=1", headers=MEMBER)).status == 404
     assert (await client.get("/agents", params=request | {"platform":"invalid"}, headers=MEMBER)).status == 422
@@ -295,7 +295,7 @@ async def test_offline_installer_and_project_chat_export(webapp, tmp_path):
     assert response.status == 200 and "attachment" in response.headers["Content-Disposition"]
     assert response.content_type == "application/zip"
     with ZipFile(BytesIO(await response.read())) as archive:
-        assert archive.getinfo("FlowCI-setup/FlowCI.command").external_attr >> 16 & 0o111
+        assert archive.getinfo("FlowCI-setup/FlowCI.sh").external_attr >> 16 & 0o111
         assert b"member-password" not in archive.read("FlowCI-setup/profile.json")
         archive.extractall(tmp_path)
     root = tmp_path / "Проект с пробелами"

@@ -11,12 +11,12 @@ from uuid import uuid4
 
 from aiohttp import web
 
-from flowci import installer, routing
+from flowci import catalog, installer, routing
 from flowci.bookstack import BookStackError
 from flowci.components import PAGE, SOURCES, action, duration, icon, marker, message, option, person, url
 from flowci.tasks import TaskError
 from flowci.vikunja import VikunjaError
-from flowci.worklog import LIMIT, unpack, validate
+from flowci.worklog import LIMIT, pack, unpack, validate
 from flowci.workspace import digest
 
 
@@ -48,6 +48,7 @@ class TeamRoutes:
         app.router.add_post("/agents/retry", self._retry)
         app.router.add_get("/worklog.py", self._client)
         app.router.add_post("/v1/worklogs", self._receive)
+        app.router.add_get("/v1/projects", self._catalog)
         app.router.add_post(r"/tasks/{task_id:[0-9]+}/results", self._result)
 
     async def _client(self, request):
@@ -134,9 +135,11 @@ class TeamRoutes:
             body = await asyncio.to_thread(installer.package, page.login, project, request.query.get("agent", "codex"),
                                            request.query.get("style", "full"), platform,
                                            "project" if project else "global", request.query.get("mode", "offline"),
-                                           f"{request.scheme}://{request.host}")
-            return web.Response(body=body, content_type="application/zip", headers={
-                "Content-Disposition": f'attachment; filename="FlowCI-setup-{platform}.zip"',
+                                           f"{request.scheme}://{request.host}",
+                                           catalog.snapshot(self._team.directory(), offline=True))
+            extension, mime = installer.PLATFORMS[platform]
+            return web.Response(body=body, content_type=mime, headers={
+                "Content-Disposition": f'attachment; filename="FlowCI.{extension}"',
                 "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
         panel = installer.panel(page.login, page.project_options(""))
         if self._delivery.targets:
@@ -179,7 +182,8 @@ class TeamRoutes:
         role = "Администратор" if page.admin else "Участник"
         return page.render("", "Профиль", f'''<div class="profile">
         <div class="profile-id">{person(page.members[page.login]["name"])}
-        <span class="member-role">{page.login} · {role}</span></div>
+        <span class="member-role">{page.login} · {role}</span>
+        <form action="/logout" method="post">{page.hidden}<button class="button secondary">Выйти из аккаунта</button></form></div>
         <section><h2>Смена пароля</h2>{error}
         <form class="edit-form password-form" method="post">
         {page.hidden}<input type="hidden" name="action" value="password">
@@ -197,29 +201,76 @@ class TeamRoutes:
         <button class="button secondary" name="revoke">Отозвать ключ</button></form></section></div>''',
         action=action("/agents", "Настроить агента", "agents", True), status=422 if error else 200)
 
+    @staticmethod
+    def _mapping(info):
+        checked = "checked" if info.get("portable") else ""
+        aliases = escape("\n".join(info.get("aliases", [])))
+        repos = escape("\n".join(info.get("repositories", [])))
+        learned = "".join(f'''<label class="check"><input type="checkbox" name="remove" value="{r["repo"]}">
+            Удалить связь с {escape(r["label"])} · {escape(r["repo"][4:12])} · {escape(r["author"])}</label>'''
+            for r in info.get("links", []))
+        return f'''<label>Репозитории Git<textarea name="repositories" rows="3"
+            placeholder="git.example.org/team/credit-api">{repos}</textarea>
+            <small>По одному адресу HTTPS или SSH в строке. Логин и ключи не нужны.</small></label>
+            <label>Другие названия<textarea name="aliases" rows="3" placeholder="credit-api&#10;КК">{aliases}</textarea>
+            <small>Названия папок, репозиториев и сокращения, каждое с новой строки.</small></label>
+            {learned}
+            <label class="check"><input type="checkbox" name="portable" value="yes" {checked}>
+            Включать в справочник для личных компьютеров</label>
+            <small>В установщик попадут название, другие названия, отпечатки адресов Git и текст ниже.
+            Внутреннее описание и история подтверждений останутся на сервере.</small>
+            <label>Описание для личного компьютера<textarea name="summary" maxlength="500">{escape(info.get("summary",""))}</textarea></label>'''
+
     async def _projects(self, request):
         page = request[PAGE]
         notice = ""
+        editing = None
         if request.method == "POST":
             data = await request.post()
+            name = data.get("name", "").strip()
+            mapping = dict(aliases=data.get("aliases", ""), repositories=data.get("repositories", ""),
+                           portable=data.get("portable") == "yes", summary=data.get("summary", "").strip())
+            editing = name if "configure" in data else ""
+            if not page.admin and (editing or any(mapping.values())):
+                raise web.HTTPForbidden()
             try:
-                self._team.save_project(data.get("name", "").strip(), data.get("overview", "").strip())
+                async with self._edit_lock:
+                    if editing:
+                        self._team.configure(name, **mapping, previous=data.get("previous", ""),
+                                             remove=data.getall("remove", []))
+                    else:
+                        self._team.save_project(name, data.get("overview", "").strip(), mapping=mapping if page.admin else None)
             except ValueError as exc:
                 notice = message(str(exc), error=True)
             else:
-                raise web.HTTPSeeOther("/projects?saved=1")
+                raise web.HTTPSeeOther("/projects?saved=" + ("links" if editing else "new"))
         elif "saved" in request.query:
-            notice = message("Проект создан. Теперь можно добавить задачи и документацию.")
+            notice = message("Привязки сохранены." if request.query["saved"] == "links" else "Проект создан.")
+        directory = self._team.directory()
         rows = ""
         for name, info in page.projects.items():
-            rows += f'''<li class="line"><strong>{marker(info)} {escape(name)}</strong>
+            current = directory[name]
+            details = ""
+            if page.admin:
+                details = f'''<details class="mapping" {"open" if editing==name else ""}>
+                    <summary>Привязки проекта</summary>
+                    <form method="post" class="edit-form">{page.hidden}
+                    <input type="hidden" name="name" value="{escape(name)}">
+                    <input type="hidden" name="previous" value="{catalog.revision(current)}">
+                    {self._mapping(current)}
+                    <button class="button" name="configure">Сохранить привязки</button></form></details>'''
+            count = len(set(current["repositories"])) + len(current["links"])
+            rows += f'''<li><div class="line"><strong>{marker(info)} {escape(name)}</strong>
             <a href="{escape(url("/tasks", project=name))}">Задачи</a>
             <a href="/knowledge/project/{info["id"]}">Документация</a>
-            <a href="{escape(url("/reports", project=name))}">Отчёт</a></li>'''
-        return page.render("projects", "Проекты", notice + f'''<details class="create"><summary>{icon("plus")}Новый проект</summary>
+            <a href="{escape(url("/reports", project=name))}">Отчёт</a></div>
+            <div class="meta">Репозитории · {count} &nbsp; Другие названия · {len(current["aliases"])}</div>{details}</li>'''
+        return page.render("projects", "Проекты", notice + f'''<details class="create" {"open" if editing=="" else ""}>
+        <summary>{icon("plus")}Новый проект</summary>
         <form method="post" class="edit-form">{page.hidden}<label>Название проекта или системы<input required name="name" maxlength="100"></label>
         <label>Описание для базы знаний<textarea name="overview" maxlength="12000"></textarea></label>
-        <button class="button">Создать проект</button></form></details><ul class="plain directory">{rows}</ul>''',
+        {self._mapping({}) if page.admin else ""}
+        <button class="button">Создать проект</button></form></details><ul class="plain directory project-list">{rows}</ul>''',
                            status=422 if request.method == "POST" else 200)
 
     async def _batch(self, raw, login, preview=False, fields=None):
@@ -227,26 +278,46 @@ class TeamRoutes:
         return await routing.route(self, login, entries, preview=preview, fields=fields)
 
     @staticmethod
-    def _review(page, added, controls, raw, total, repeats):
+    def _review(page, added, controls, raw, total, repeats, fields=None):
         rows = []
         groups = list(page.projects)
+        original = {digest(row["id"])[:24]: row for row in unpack(raw, page.login)}
+        data = fields or {}
         for entry, (key, title, available, selected) in zip(added, controls):
             group = entry["project"]
             choices = "".join(option(str(t.id), f"#{t.id} · {t.title}", selected) for t in available)
-            projects = "".join(option(g, g, group) for g in groups)
-            if group not in groups:
-                projects += option(group, group + " (создать)", group)
+            source = original[key]
+            hint = source.get("hint") or source["project"]
+            repo = source.get("repo", "")
+            projects = option("", "Уточнить позже", group) + "".join(option(g, g, group) for g in groups)
+            remember = ""
+            if repo.startswith("git:"):
+                checked = "checked" if (data.get("remember-"+key) == "yes" or
+                    ("payload" not in data and source.get("decision") in {"remember", "create"})) else ""
+                remember = f'''<label class="check"><input type="checkbox" name="remember-{key}" value="yes" {checked}>
+                    Запомнить репозиторий для команды · {escape(repo[4:12])}</label>'''
+            checked = "checked" if data.get("confirm-"+key) == "yes" else ""
+            new_name = data.get("create-"+key, source["project"] if source.get("decision") == "create" else "")
+            extra = ""
+            if not group or new_name:
+                extra = f'''<details {"open" if new_name else ""}><summary>Создать новый проект</summary>
+                    <label>Название проекта<input maxlength="100" name="create-{key}" value="{escape(new_name)}"></label>
+                    <label class="check"><input type="checkbox" name="confirm-{key}" value="yes" {checked}>
+                    Создать проект и записать результат в него</label></details>'''
+            origin = f" · {escape(hint)}" if hint else ""
+            if entry.get("_reason") == "ambiguous":
+                origin += " · Подходит несколько проектов"
             rows.append(f'''<li class="review-entry"><div class="meta">{entry["date"]} ·
-                {SOURCES[entry["source"]]} · {duration(entry["minutes"])}</div>
+                {SOURCES[entry["source"]]} · {duration(entry["minutes"])}{origin}</div>
                 <div class="document-text">{escape(entry["result"])}</div>
                 <div class="document-text">{escape((entry["topic"]+" "+entry["documentation"]).strip())}</div>
                 <div class="edit-grid"><label>Проект<select name="project-{key}">{projects}</select></label>
                 <label>Задача<select name="task-{key}">{option("auto","Подобрать автоматически",selected)}
                 {option("new","Создать задачу",selected)}{option("none","Оставить в проекте",selected)}{choices}</select></label></div>
                 <label class="proposed">Название для поиска или создания<textarea rows="1" maxlength="180"
-                name="title-{key}">{escape(title)}</textarea></label></li>''')
+                name="title-{key}">{escape(title)}</textarea></label>{remember}{extra}</li>''')
         return page.render("import", "Проверка файла", f'''<p>Новых записей — {len(added)} · {total}. Повторов — {repeats}.</p>
-            <p>Проверьте задачи. При смене проекта обновите подбор перед импортом.</p>
+            <p>Проверьте проект и задачу. Если оставить «Уточнить позже», запись сохранится здесь до выбора проекта.</p>
             <form method="post" class="review">{page.hidden}
             <input type="hidden" name="payload" value="{base64.b64encode(raw).decode()}">
             <ul class="plain directory">{"".join(rows)}</ul><div class="actions">
@@ -254,13 +325,21 @@ class TeamRoutes:
             <button class="button secondary" name="review" value="1">Обновить подбор</button>
             <a class="button secondary" href="/import">Отмена</a></div></form>''')
 
+    async def _catalog(self, request):
+        header = request.headers.get("Authorization", "")
+        login = self._team.token_owner(header[7:]) if header.startswith("Bearer ") else None
+        if not login:
+            return web.json_response({"error": "unauthorized"}, status=401)
+        return web.json_response(dict(login=login, projects=catalog.snapshot(self._team.directory())),
+                                 headers={"Cache-Control": "no-store"})
+
     async def _receive(self, request):
         header = request.headers.get("Authorization", "")
         login = self._team.token_owner(header[7:]) if header.startswith("Bearer ") else None
         if not login:
             return web.json_response({"error": "unauthorized"}, status=401)
         try:
-            added, duplicates, _ = await self._batch(await request.read(), login)
+            added, duplicates, pending = await self._batch(await request.read(), login)
         except web.HTTPRequestEntityTooLarge:
             return web.json_response({"error": "file_too_large"}, status=413)
         except ValueError as exc:
@@ -269,11 +348,23 @@ class TeamRoutes:
             return web.json_response({"error": "vikunja_unavailable"}, status=503)
         except TaskError:
             return web.json_response({"error": "tasks_unavailable"}, status=503)
-        return web.json_response({"ok": True, "added": len(added), "duplicates": duplicates})
+        response = dict(ok=True, added=len(added), duplicates=duplicates)
+        if len(added) == 1 and added[0].get("repo"):
+            response["project"] = added[0]["project"]
+        if pending:
+            response["pending"] = len(pending)
+        return web.json_response(response)
 
     async def _import(self, request):
         page = request[PAGE]
         notice, status = "", 200
+        if request.method == "GET" and "pending" in request.query:
+            selected = [r for r in self._team.pending(page.login) if digest(r["id"]) == request.query["pending"]]
+            if not selected:
+                return page.missing("import", "Запись уже обработана или недоступна.")
+            raw = pack(page.login, selected)
+            entries, repeats, controls = await self._batch(raw, page.login, True)
+            return self._review(page, entries, controls, raw, duration(selected[0]["minutes"]), repeats)
         if request.method == "POST":
             data = await request.post()
             preview = "payload" not in data or "review" in data
@@ -291,9 +382,18 @@ class TeamRoutes:
             else:
                 total = duration(sum(item["minutes"] for item in added))
                 if added and preview:
-                    return self._review(page, added, controls, raw, total, repeats)
+                    return self._review(page, added, controls, raw, total, repeats, data)
                 notice = message(f"Добавлено записей — {len(added)} ({total}). Пропущено повторов — {repeats}.")
                 notice += f'<a href="/reports?login={page.login}">Открыть мой отчёт</a>'
+        pending = self._team.pending(page.login)
+        page.pending = len(pending)
+        if pending:
+            rows = "".join(f'''<li class="line"><div><strong>{escape(r.get("task_title") or r["result"][:120])}</strong>
+                <div class="meta">{r["date"]} · {duration(r["minutes"])} · {escape(r.get("hint") or r["project"])}</div></div>
+                <a href="/import?pending={digest(r["id"])}">Выбрать проект</a></li>''' for r in pending)
+            notice += f'''<h2>Ожидают выбора проекта · {len(pending)}</h2>
+                <p>Эти записи сохранятся здесь. Время попадёт в отчёты после выбора проекта.</p>
+                <ul class="plain directory">{rows}</ul>'''
         return page.render("import", "Импорт результатов", notice + f'''
             <form class="edit-form" method="post" enctype="multipart/form-data">{page.hidden}
             <label class="drop">{icon("import")}Выберите файл или перетащите его сюда

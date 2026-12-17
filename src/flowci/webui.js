@@ -57,7 +57,10 @@ function matchRows() {
     row.style.viewTransitionName = rect.bottom > 0 && rect.top < innerHeight ? 'task-' + row.dataset.id : 'none';
   }
 }
-window.addEventListener('pageswap', matchRows);
+window.addEventListener('pageswap', event => {
+  event.viewTransition?.ready.catch(() => {});
+  matchRows();
+});
 window.addEventListener('pagereveal', matchRows);
 const drop = select('.drop');
 if (drop) {
@@ -196,7 +199,7 @@ if ('onpagereveal' in window) {
 const platform = select('#platform');
 if (platform) {
   platform.value = /Mac/i.test(navigator.platform) ? 'mac' : /Linux/i.test(navigator.platform) ? 'linux' : 'windows';
-  const launchers = {windows:'FlowCI.cmd', mac:'FlowCI.command', linux:'FlowCI.sh'};
+  const launchers = {windows:'Запустите FlowCI.exe.', mac:'Откройте FlowCI.dmg и запустите FlowCI прямо из образа.', linux:'Распакуйте ZIP и откройте FlowCI.sh.'};
   const showFile = () => { select('#launcher').textContent = launchers[platform.value]; };
   platform.addEventListener('change', showFile);
   showFile();

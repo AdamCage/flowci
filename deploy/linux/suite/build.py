@@ -23,7 +23,7 @@ def sha(path):
 
 
 def build(cache, *, clean=False):
-    version = "0.5.0"
+    version = "0.6.0"
     edition = "clean" if clean else "suite"
     target = dist / f"flowci-{version}-{edition}-linux-x86_64.tar.gz"
     with tempfile.TemporaryDirectory() as temp:

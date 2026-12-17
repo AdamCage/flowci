@@ -474,3 +474,23 @@ html:not(.interactive) .density, .urgent { display: none; }
 .review-entry .document-text:empty { display: none; }
 .review-entry .edit-grid { align-items: start; }
 .review-entry:has(select[name^="task-"] option:checked:not([value="new"],[value="auto"])) .proposed { display: none; }
+
+.signin { min-height: 100vh; min-height: 100dvh; display: grid; place-items: center; padding: 1.5rem; background: var(--paper); }
+.signin-main { width: min(100%, 23rem); min-width: 0; animation: arrive .48s var(--ease); }
+.wordmark { display: flex; align-items: center; font-size: 1.7rem; font-weight: 700; letter-spacing: -.035em; margin-bottom: 2.5rem; }
+.wordmark img { margin-right: .65rem; }
+.wordmark span { color: var(--deep-green); }
+.signin-main .button { margin-top: .5rem; width: 100%; justify-content: center; }
+.signin-main p { color: var(--muted); font-size: .94rem; }
+.profile-id form { margin-left: auto; }
+.wizard { width: min(100%, 34rem); overflow-wrap: anywhere; }
+.wizard section { border-block: 1px solid var(--line); padding-block: 1rem; }
+.wizard section p { margin: .25rem 0 0; }
+.wizard .actions .button { flex: 1 1 9rem; }
+.wizard details ul { padding-left: 1.25rem; }
+.project-list .meta { margin-top: .5rem; }
+.mapping .edit-form { margin: .75rem 0 1rem; }
+.mapping summary { width: fit-content; }
+.check input { flex: 0 0 1.15rem; }
+.review-entry details .check { margin-top: 1rem; }
+.edit-form textarea, .review textarea { width: 100%; min-width: 0; }

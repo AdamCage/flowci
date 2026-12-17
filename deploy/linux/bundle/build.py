@@ -10,7 +10,7 @@ from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[3]
 CACHE = ROOT / "data/linux-build"
-OUT = ROOT / "dist/flowci-0.5.0-linux-x86_64-offline.tar.gz"
+OUT = ROOT / "dist/flowci-0.6.0-linux-x86_64-offline.tar.gz"
 
 
 def public_metadata(entry):
@@ -45,7 +45,11 @@ def build(bundle):
     for folder in ["src", "tests", "deploy", ".cursor", "scripts"]:
         shutil.copytree(ROOT / folder, bundle / folder, ignore=shutil.ignore_patterns(
             "__pycache__", "*.pyc", ".DS_Store", "plans", "*.log"))
-    shutil.copytree(ROOT / "docs/0.5.0", bundle / "docs/0.5.0")
+    shutil.copytree(ROOT / "docs/0.6.0", bundle / "docs/0.6.0")
+    desktop = bundle / "src/flowci/desktop"
+    desktop.mkdir(exist_ok=True)
+    for artifact in ("setup.dmg", "launcher.exe"):
+        shutil.copyfile(ROOT / "data/desktop" / artifact, desktop / artifact)
     for name in ["check.py", "install.sh", "update.sh", "INSTALL.md"]:
         shutil.copyfile(Path(__file__).parent / name, bundle / name)
     cmd = (bundle / "INSTALL.md").read_text().split("```bash\n")[1].split("```")[0]
@@ -87,7 +91,7 @@ if __name__ == "__main__":
         command = (update / "INSTALL.md").read_text().split("```bash\n")[2].split("```")[0]
         (update / "SSH.txt").write_text(command)
         checksums(update)
-        patch = OUT.with_name("flowci-0.5.0-update.tar.gz")
+        patch = OUT.with_name("flowci-0.6.0-update.tar.gz")
         with tarfile.open(patch, "w:gz") as tar:
             tar.add(update, arcname="flowci", filter=public_metadata)
     print(sha(OUT), OUT)

@@ -3,6 +3,8 @@
 import re
 from difflib import SequenceMatcher
 
+from flowci.catalog import snapshot
+from flowci.worklog import match_project
 from flowci.formatting import STATUS_TODO
 from flowci.workspace import DEFAULT, digest
 
@@ -40,8 +42,10 @@ async def route(ui, login, entries, *, preview=False, fields=None):
         need_tasks = preview or fields is not None or any(e.get("task_title") or e["task_id"] for e in originals)
         tasks = await ui._tasks_store.list_tasks() if need_tasks else []
         ids = {t.id for t in tasks}
-        projects = {p.casefold(): p for p in team.projects()}
-        existing = set(projects.values())
+        catalog = snapshot(team.directory())
+        projects = {p["name"].casefold(): p["name"] for p in catalog}
+        links = {repo: p["name"] for p in catalog for repo in p["saved"]}
+        pending = []
         bindings = team.assignments()
         options = {}
         for task in tasks:
@@ -50,18 +54,53 @@ async def route(ui, login, entries, *, preview=False, fields=None):
         for original in originals:
             entry = original.copy()
             key = digest(entry["id"])[:24]
-            group = entry["project"] or DEFAULT
-            if entry["task_id"] and not entry["project"]:
+            decision = entry.get("decision", "auto")
+            repo = entry.get("repo", "")
+            hint = entry.get("hint") or entry["project"]
+            selected, reason = match_project(catalog, repo, hint, entry.get("folder", ""))
+            group = selected
+            if decision in {"manual", "remember", "create"}:
+                group = projects.get(entry["project"].casefold(), "")
+            elif decision == "defer":
+                group = ""
+            elif entry["task_id"] and not group:
                 group = bindings.get(entry["task_id"], (DEFAULT,))[0]
+            elif not hint and not repo and not entry.get("task_title"):
+                group = DEFAULT  # Legacy entries with no project field.
             title = entry.get("task_title") or entry["result"].splitlines()[0][:180]
             choice = "auto"
+            remember = decision in {"remember", "create"}
+            create = decision == "create" and fields is None and not preview
             if fields is not None:
                 group = fields.get("project-" + key, group).strip()
                 title = " ".join(fields.get("title-" + key, title).split())
                 choice = fields.get("task-" + key, "auto" if entry.get("task_title") or entry["task_id"] else "none")
-            if not group or len(group) > 100 or any(ord(c) < 32 for c in group):
+                remember = fields.get("remember-" + key) == "yes"
+                create = fields.get("confirm-" + key) == "yes"
+                if create:
+                    group = fields.get("create-" + key, "").strip()
+                    if not group:
+                        raise ValueError("Укажите название нового проекта.")
+            elif create:
+                group = entry["project"]
+            if len(group) > 100 or any(ord(c) < 32 for c in group):
                 raise ValueError("Укажите проект длиной до 100 символов.")
-            project = projects.setdefault(group.casefold(), group)
+            project = projects.get(group.casefold(), "")
+            if not project and create:
+                project = group
+                entry["_new_project"] = True
+            if not project:
+                if group and fields is not None:
+                    raise ValueError("Выберите существующий проект или подтвердите создание нового.")
+                entry.update(project="", _pending=True, _reason=reason)
+                pending.append(entry)
+                planned.append(entry)
+                controls.append((key, title, [], "auto"))
+                continue
+            if remember and repo.startswith("git:"):
+                if links.setdefault(repo, project) != project:
+                    raise ValueError("У репозитория уже есть другая привязка. Снимите отметку или проверьте настройки проекта.")
+                entry.update(_remember=True, hint=hint)
             available = options.get(project, [])
             task = entry["task_id"]
             if fields is not None and "task-" + key in fields:
@@ -83,8 +122,6 @@ async def route(ui, login, entries, *, preview=False, fields=None):
                 raise ValueError(f"Задача #{task} недоступна в проекте «{project}».")
             if choice == "new" and (not title or len(title) > 180):
                 raise ValueError("Укажите название новой задачи до 180 символов.")
-            if not preview and fields is None and not entry.get("task_title") and project not in existing:
-                raise ValueError(f'Создайте проект «{project}» или исправьте название.')
             entry.update(project=project, task_id=task)
             if choice == "new":
                 entry["_create"] = title
@@ -112,4 +149,4 @@ async def route(ui, login, entries, *, preview=False, fields=None):
                     entry["_bind"] = True
                 entry["task_id"] = created[signature]
         added, extra = team.record(login, planned, ids, originals=originals)
-        return added, repeats + extra, controls
+        return added, repeats + extra, pending

@@ -16,7 +16,7 @@ done
 sha256sum --quiet -c SHA256SUMS
 if [[ ! -e $dest ]]; then
     bash flowci/install.sh
-elif ! grep -Fxq 'version = "0.5.0"' "$dest/pyproject.toml"; then
+elif ! grep -Fxq 'version = "0.6.0"' "$dest/pyproject.toml"; then
     bash flowci/update.sh
 fi
 python=$dest/runtime/bin/python3.12

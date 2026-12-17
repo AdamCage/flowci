@@ -11,6 +11,7 @@ import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
 
+from flowci import catalog
 from flowci.worklog import LOGIN
 
 DEFAULT = "FlowCI"
@@ -40,6 +41,11 @@ class Workspace:
                 login TEXT PRIMARY KEY, name TEXT NOT NULL, password TEXT, active INTEGER DEFAULT 1,
                 token TEXT UNIQUE);
             INSERT OR IGNORE INTO members(login,name) VALUES('flowci','Администратор');
+            CREATE TABLE IF NOT EXISTS web_sessions(
+                hash TEXT PRIMARY KEY, login TEXT NOT NULL REFERENCES members(login), expires INTEGER NOT NULL);
+            CREATE TRIGGER IF NOT EXISTS expire_sessions AFTER UPDATE OF password, active ON members
+            WHEN OLD.password IS NOT NEW.password OR NEW.active=0
+            BEGIN DELETE FROM web_sessions WHERE login=NEW.login; END;
             CREATE TABLE IF NOT EXISTS systems(
                 id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL, overview TEXT DEFAULT '');
             INSERT OR IGNORE INTO systems(name) VALUES('FlowCI');
@@ -57,6 +63,7 @@ class Workspace:
             CREATE INDEX IF NOT EXISTS work_project ON worklogs(project, day);
             CREATE INDEX IF NOT EXISTS work_task ON worklogs(task);
             """)
+            db.executescript(catalog.SCHEMA)
         # Older installations have only the built-in administrator.
         with self.connection(True) as db:
             if "admin" not in {row["name"] for row in db.execute("PRAGMA table_info(members)")}:
@@ -86,7 +93,20 @@ class Workspace:
     def projects(self):
         return {r["name"]: r for r in self.rows("SELECT * FROM systems ORDER BY id")}
 
-    def save_project(self, name, overview, previous=None):
+    def directory(self):
+        with self.connection() as db:
+            return catalog.directory(db)
+
+    def configure(self, name, *, aliases="", repositories="", portable=False, summary="", previous=None, remove=()):
+        with self.connection(True) as db:
+            catalog.configure(db, name, aliases, repositories, portable, summary, previous)
+            db.executemany("DELETE FROM repository_links WHERE project=? AND repo=?", [(name, key) for key in remove])
+
+    def pending(self, login):
+        return [json.loads(row["payload"]) for row in self.rows(
+            "SELECT payload FROM pending_work WHERE login=? ORDER BY rowid DESC", login)]
+
+    def save_project(self, name, overview, previous=None, *, mapping=None):
         if not name or len(name) > 100 or len(overview) > 12000:
             raise ValueError("Укажите название до 100 символов и описание до 12 000 символов.")
         with self.connection(True) as db:
@@ -94,6 +114,8 @@ class Workspace:
                 if any(row[0].casefold() == name.casefold() for row in db.execute("SELECT name FROM systems")):
                     raise ValueError("Проект с таким названием уже есть.")
                 db.execute("INSERT INTO systems(name,overview) VALUES(?,?)", (name, overview))
+                if mapping:
+                    catalog.configure(db, name, previous=None, **mapping)
             else:
                 row = db.execute("SELECT overview FROM systems WHERE name=?", (name,)).fetchone()
                 if not row or digest(row[0]) != previous:
@@ -201,6 +223,9 @@ class Workspace:
                 existing = db.execute("SELECT fingerprint FROM worklogs WHERE id=?", (key,)).fetchone()
                 before = existing[0] if existing else seen.get(key)
                 after = self.fingerprint(login, entry)
+                held = db.execute("SELECT fingerprint FROM pending_work WHERE id=?", (key,)).fetchone()
+                if held and held[0] != after:
+                    raise ValueError("Идентификатор совпал с записью, ожидающей выбора проекта.")
                 if before and before != after:
                     raise ValueError("Идентификатор совпал с другой записью. Проверьте содержимое файла.")
                 if not before:
@@ -224,14 +249,25 @@ class Workspace:
                         raise ValueError("Идентификатор совпал с другой записью. Проверьте содержимое файла.")
                     duplicates += 1
                     continue
+                held = db.execute("SELECT fingerprint FROM pending_work WHERE id=?", (item["id"],)).fetchone()
+                if held and held[0] != fingerprint:
+                    raise ValueError("Идентификатор уже занят.")
+                if originals is not None and item.get("_pending"):
+                    db.execute("INSERT OR IGNORE INTO pending_work VALUES(?,?,?,?)",
+                               (item["id"], login, fingerprint, json.dumps(originals[i], ensure_ascii=False)))
+                    continue
+                if held:
+                    db.execute("DELETE FROM pending_work WHERE id=?", (item["id"],))
                 task = item["task_id"]
                 project = projects.get(item["project"].casefold()) if item["project"] else None
-                if item["project"] and not project and originals is not None:
+                if item["project"] and not project and originals is not None and item.get("_new_project"):
                     project = item["project"]
                     db.execute("INSERT INTO systems(name) VALUES(?)", (project,))
                     projects[project.casefold()] = project
                 if item["project"] and not project:
                     raise ValueError(f'Создайте проект «{item["project"]}» или исправьте название.')
+                if originals is not None and item.get("_remember"):
+                    catalog.remember(db, project, item["repo"], item["hint"], login)
                 if originals is not None and item.get("_create"):
                     from flowci.routing import normalized
                     from flowci.formatting import STATUS_TODO

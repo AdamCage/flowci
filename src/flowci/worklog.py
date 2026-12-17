@@ -31,8 +31,9 @@ def validate(item: dict) -> dict:
         raise ValueError("Ожидалась запись о работе.")
     fields = {"id": 100, "date": 10, "source": 16, "project": 100, "result": 3000,
               "topic": 120, "documentation": 12000}
-    if "task_title" in item:
-        fields["task_title"] = 180
+    for key, limit in (("task_title", 180), ("repo", 68), ("hint", 100), ("folder", 100), ("decision", 12)):
+        if key in item:
+            fields[key] = limit
     if item.keys() - fields.keys() - {"minutes", "task_id"}:
         raise ValueError("В записи есть неизвестные поля. Проверьте версию клиента.")
     entry = {}
@@ -42,6 +43,12 @@ def validate(item: dict) -> dict:
             raise ValueError(f"Проверьте поле {key} (до {limit} символов).")
         entry[key] = value.strip()
         entry[key].encode("utf-8")
+    if "repo" in entry and not re.fullmatch(r"(?:git|dir):[a-f0-9]{64}", entry["repo"]):
+        raise ValueError("Проверьте идентификатор репозитория.")
+    if "decision" in entry and entry["decision"] not in ("auto", "manual", "remember", "create", "defer"):
+        raise ValueError("Проверьте способ выбора проекта.")
+    if entry.get("decision") in {"manual", "remember", "create"} and not entry["project"]:
+        raise ValueError("Укажите подтверждённое название проекта.")
     if not re.fullmatch(r"[a-zA-Z0-9._:-]+", entry["id"]):
         raise ValueError("Укажите уникальный идентификатор записи.")
     try:
@@ -184,7 +191,7 @@ def connection(profile):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def project_name(folder):
+def origin(folder):
     # Read the remote name without executing Git or storing its URL.
     import configparser
     git = folder / ".git"
@@ -197,12 +204,158 @@ def project_name(folder):
         config = configparser.RawConfigParser(strict=False, allow_no_value=True)
         config.read(git / "config", encoding="utf-8")
         remote = config.get('remote "origin"', 'url').strip().strip('"').split('?',1)[0].rstrip('/')
-        name = re.split(r"[/\\:]", remote)[-1].removesuffix(".git")
-        if name and "@" not in name and len(name) <= 100:
-            return name
+        return canonical_repo(remote)
     except (OSError, configparser.Error, ValueError, AttributeError):
+        return ""
+
+
+def canonical_repo(remote):
+    """Match SSH and HTTPS clones without retaining credentials or URL parameters."""
+    remote = remote.strip()
+    if "://" not in remote:
+        if not re.match(r"^[^/]+:\d+/", remote):
+            remote = re.sub(r"^([^/]+):", r"\1/", remote)
+        remote = "ssh://" + remote
+    url = urllib.parse.urlsplit(remote)
+    path = url.path.strip("/").removesuffix(".git")
+    if (url.scheme not in {"ssh", "http", "https", "git"} or not url.hostname or not path
+            or len(path) > 400 or any(c.isspace() or c in "@\\" for c in path)
+            or not re.fullmatch(r"[a-zA-Z0-9._-]+", url.hostname)):
+        raise ValueError("Проверьте адрес Git, например git.example.org/team/service.")
+    port = url.port
+    suffix = f":{port}" if port and port != {"ssh":22, "http":80, "https":443, "git":9418}[url.scheme] else ""
+    return url.hostname + suffix + "/" + path
+
+
+def repo_key(remote):
+    return "git:" + hashlib.sha256(remote.encode()).hexdigest()
+
+
+def identity(folder):
+    remote = origin(folder)
+    if remote:
+        return repo_key(remote), remote.rsplit("/", 1)[-1][:100]
+    return "dir:" + hashlib.sha256(os.fsencode(folder)).hexdigest(), folder.name[:100]
+
+
+def project_name(folder):
+    return identity(folder)[1]
+
+
+def match_project(catalog, repo, hint, folder=""):
+    """Return one exact match only. Never infer a team binding from a similar name."""
+    for kind in ("saved", "repositories", "aliases"):
+        matches = []
+        for project in catalog:
+            if kind == "aliases":
+                names = {v.casefold() for v in [project["name"], *project["aliases"]]}
+                hit = bool(names.intersection({hint.casefold(), folder.casefold()}))
+            else:
+                hit = repo and repo in project[kind]
+            if hit:
+                matches.append(project["name"])
+        if matches:
+            return (matches[0], kind) if len(matches) == 1 else ("", "ambiguous")
+    return "", "unknown"
+
+
+def catalog_for(profile):
+    if profile.get("mode") != "online":
+        return profile.get("catalog", [])
+    return fetch_catalog(connection(profile), profile["login"])
+
+
+def fetch_catalog(config, login):
+    queue_path(config, login)
+    request = urllib.request.Request(config["FLOWCI_URL"].rstrip("/") + "/v1/projects",
+        headers={"Authorization": "Bearer " + config["FLOWCI_WORK_TOKEN"]})
+    try:
+        with urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect).open(request, timeout=6) as result:
+            data = json.load(result)
+        if data.get("login") == login and isinstance(data.get("projects"), list):
+            return data["projects"]
+    except (OSError, ValueError, AttributeError):
         pass
-    return folder.name[:100]
+    raise ValueError("Справочник недоступен. Проверьте подключение и ключ. Можно сохранить результат до уточнения.")
+
+
+def memory_path(profile, repo):
+    return HOME / "bindings" / profile["login"] / filename(repo)
+
+
+def local_choice(profile, repo):
+    file = memory_path(profile, repo)
+    if file.is_file() and (repo.startswith("dir:") or profile.get("mode") != "online"):
+        return file.read_text(encoding="utf-8").strip()
+    return ""
+
+
+def suggestions(folder, catalog, files):
+    """Rank evidence locally for the editor. Never send file contents or execute a manifest."""
+    text = [folder.name]
+    for name in files:
+        file = folder / name
+        if file.is_symlink():
+            continue
+        try:
+            with file.open("rb") as stream:
+                text.append(stream.read(32768).decode("utf-8", "ignore"))
+        except OSError:
+            continue
+    try:
+        from itertools import islice
+        text.extend(path.name for path in islice(folder.iterdir(), 128) if not path.name.startswith("."))
+    except OSError:
+        pass
+    context = " ".join(text).casefold()
+    words = set(re.findall(r"[^\W_]{4,}", context))
+    scores = []
+    for project in catalog:
+        labels = [project["name"], *project["aliases"]]
+        mentions = [v for v in labels if len(v) >= 3 and re.search(r"(?<!\w)"+re.escape(v.casefold())+r"(?!\w)", context)]
+        terms = set(re.findall(r"[^\W_]{4,}", project["description"].casefold()))
+        overlap = len(terms & words)
+        if mentions or overlap >= 2:
+            scores.append((10 * len(mentions) + min(overlap, 9), project["name"]))
+    return [name for _, name in sorted(scores, reverse=True)[:5]]
+
+
+def resolve(profile):
+    if not GLOBAL:
+        return dict(project=profile["project"], reason="fixed", projects=[])
+    repo, hint = identity(ROOT)
+    catalog = catalog_for(profile)
+    selected, reason = match_project(catalog, repo, hint, ROOT.name[:100])
+    local = local_choice(profile, repo)
+    if local:
+        selected, reason = local, "local"
+    files = [name for name in ("README.md", "AGENTS.md", "pyproject.toml", "package.json",
+                               "go.mod", "pom.xml", "Cargo.toml") if (ROOT / name).is_file()]
+    return dict(project=selected, reason=reason, hint=hint, projects=catalog if not selected else [],
+                context=files, suggestions=[] if selected else suggestions(ROOT, catalog, files))
+
+
+def project_fields(profile, args):
+    if args.project is not None and not args.project.strip():
+        raise ValueError("Укажите название проекта.")
+    if args.create_project or args.remember:
+        if not args.project or not args.project.strip():
+            raise ValueError("Укажите подтверждённый проект через --project.")
+    if args.defer and args.project:
+        raise ValueError("Выберите проект или отложите привязку.")
+    if not GLOBAL and not (args.project or args.defer):
+        return dict(project=profile["project"], decision="manual")
+    repo, hint = identity(ROOT)
+    if args.defer:
+        return dict(project="", hint=hint, repo=repo, decision="defer")
+    if args.project:
+        decision = "create" if args.create_project else "remember" if args.remember else "manual"
+        return dict(project=args.project, repo=repo, hint=hint, decision=decision)
+    saved = local_choice(profile, repo)
+    selected, _ = match_project(profile.get("catalog", []), repo, hint, ROOT.name[:100])
+    if saved:
+        return dict(project=saved, repo=repo, hint=hint, decision="manual")
+    return dict(project=selected or hint, hint=hint, folder=ROOT.name[:100], repo=repo, decision="auto")
 
 
 OLD_RULES = """
@@ -256,7 +409,7 @@ PREVIOUS_RULES = """<!-- flowci-worklog:start -->
 из .agents/skills/flowci-report/SKILL.md и верни файл в этот чат.
 <!-- flowci-worklog:end -->"""
 
-PROJECT_RULES = """<!-- flowci-worklog:start -->
+RULES_050 = """<!-- flowci-worklog:start -->
 ## Результаты работы FlowCI
 
 После существенной работы по каждой задаче перед финальным ответом воспользуйся навыком flowci-report.
@@ -267,6 +420,12 @@ PROJECT_RULES = """<!-- flowci-worklog:start -->
 Исключи секреты, исходники и переписку. Проверь ok. Команда сама учитывает режим подключения.
 Не дублируй записи, не закрывай задачи. Для отчёта верни JSON через навык flowci-report.
 <!-- flowci-worklog:end -->"""
+
+PROJECT_RULES = RULES_050.replace("Выполни `", """Сначала выполни `python3 .flowci/local/worklog.py --json resolve`. Проверь привязку по навыку.
+Если проект неясен, уточни его в чате. Без ответа добавь --defer, не создавай проект без согласия.
+После подтверждения привязки добавь --project "Название" --remember.
+Выполни `""")
+
 
 PLUGIN = """// FlowCI worklog
 import { execFile } from "node:child_process";
@@ -540,17 +699,19 @@ def queue_path(config, login):
     return HOME / "outbox" / login / hashlib.sha256(config["FLOWCI_URL"].encode()).hexdigest()
 
 
-def flush(config, folder):
-    counts = dict(added=0, duplicates=0)
+def flush(config, folder, current=None):
+    counts = dict(added=0, duplicates=0, pending=0)
     for path in sorted(folder.glob("*.json")):
         try:
             raw = path.read_bytes()
         except FileNotFoundError:
             continue
         result = send(raw, config)
-        for key in counts:
-            counts[key] += result[key]
+        for key in ("added", "duplicates", "pending"):
+            counts[key] += result.get(key, 0)
         path.unlink(missing_ok=True)
+        if path == current and result.get("project"):
+            counts["project"] = result["project"]
     return counts
 
 
@@ -576,6 +737,12 @@ def run():
     for field in ("id", "result", "checks", "goal", "changes", "next", "topic", "documentation"):
         finish.add_argument("--" + field, required=field in ("id", "result", "checks"), default="")
     complete = commands.add_parser("complete", help="Учесть задачу, время и проверенный результат")
+    commands.add_parser("resolve", help="Определить проект и получить справочник для агента").set_defaults(date=date.today().isoformat())
+    complete.add_argument("--project", help="Проект, выбранный пользователем")
+    selection = complete.add_mutually_exclusive_group()
+    selection.add_argument("--remember", action="store_true", help="Запомнить подтверждённую привязку")
+    selection.add_argument("--create-project", action="store_true", help="Пользователь подтвердил создание проекта")
+    selection.add_argument("--defer", action="store_true", help="Сохранить до уточнения проекта")
     complete.add_argument("--source", choices=AGENTS, required=True)
     complete.add_argument("--minutes", type=int, required=True)
     complete.add_argument("--title", required=True)
@@ -621,7 +788,7 @@ def run():
             return 0
         profile = settings()
         chat = args.action == "export" and args.chat
-        if args.action in ("journal", "note", "finish", "complete") or chat:
+        if args.action in ("journal", "note", "finish", "complete", "resolve") or chat:
             if not profile:
                 raise ValueError("Сначала подключите проект командой setup в разделе «Агенты ИИ».")
             if args.login and args.login != profile["login"]:
@@ -634,7 +801,10 @@ def run():
         except ValueError:
             raise ValueError("Укажите дату в формате ГГГГ-ММ-ДД.") from None
         folder = Path(os.environ.get("FLOWCI_JOURNAL", Path.home() / ".flowci" / "journal")) / args.login / day
-        if args.action == "sync" and profile.get("mode") == "online":
+        if args.action == "resolve":
+            response = resolve(profile)
+            message = response["project"] or "Уточните проект у пользователя."
+        elif args.action == "sync" and profile.get("mode") == "online":
             config = connection(profile)
             response.update(flush(config, queue_path(config, args.login)))
             message = f'Добавлено {response["added"]}, повторов {response["duplicates"]}.'
@@ -657,7 +827,7 @@ def run():
                 if not args.title.strip():
                     raise ValueError("Укажите название задачи.")
                 item = describe(args, profile, dict(id=args.id, source=args.source, date=day,
-                    project=profile["project"], minutes=args.minutes, task_id=args.task, task_title=args.title))
+                    **project_fields(profile, args), minutes=args.minutes, task_id=args.task, task_title=args.title))
                 old = folder / filename(args.id)
                 if old.exists():
                     saved, = unpack(old.read_bytes(), args.login)
@@ -687,12 +857,18 @@ def run():
                 message = "Заметка сохранена локально. В отчёт она попадёт после finish."
             if args.action == "complete":
                 response.update(minutes=item["minutes"], project=item["project"], sent=False)
+                if (args.remember or args.create_project) and (profile.get("mode") != "online" or item["repo"].startswith("dir:")):
+                    memory = memory_path(profile, item["repo"])
+                    if memory.resolve() != memory:
+                        raise ValueError("Проверьте папку сохранённых привязок.")
+                    memory.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+                    memory.write_text(item["project"], encoding="utf-8")
                 if profile.get("mode") == "online":
                     config = connection(profile)
                     pending = queue_path(config, args.login)
                     pending.mkdir(mode=0o700, parents=True, exist_ok=True)
                     (pending / file.name).write_bytes(raw)
-                    response.update(flush(config, pending), sent=True)
+                    response.update(flush(config, pending, pending / file.name), sent=True)
                     message = "Результат принят FlowCI."
             if args.action == "add" and (os.environ.get("FLOWCI_WORK_TOKEN") or os.environ.get("FLOWCI_URL")):
                 response.update(send(raw))
@@ -700,7 +876,7 @@ def run():
         else:
             items = [entry for path in sorted(folder.glob("*.json"), key=lambda p: p.stat().st_mtime_ns) for entry in unpack(path.read_bytes(), args.login)]
             if chat:
-                items = [item for item in items if (args.all or item["project"] == profile["project"]) and item["date"] == day]
+                items = [item for item in items if (args.all or (item["repo"] == identity(ROOT)[0] if "repo" in item else item["project"] == profile["project"])) and item["date"] == day]
                 if any(note["result"] is None for note in journal(profile, day, folder)["notes"]):
                     raise ValueError("Есть незавершённые заметки. Сначала подготовьте результаты по ним.")
             if not items:
@@ -723,6 +899,8 @@ def run():
                 target.write_bytes(raw)
                 response.update(file=str(target), count=len(items))
                 message = f"Экспортировано записей — {len(items)}. Файл {target}"
+        if response.get("pending"):
+            message = f'Ожидают выбора проекта — {response["pending"]}. Откройте «Импорт» в FlowCI.'
         response.update(ok=True, message=message)
     except (ValueError, OSError, sqlite3.Error) as exc:
         response.update(ok=False, message=str(exc))

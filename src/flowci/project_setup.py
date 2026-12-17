@@ -41,7 +41,7 @@ def choose_folder():
         output = ctypes.create_unicode_buffer(w.MAX_PATH)
         info = BrowseInfo(None, None, output, title, 0x51, None, 0, 0)
         if ole.OleInitialize(None) < 0:
-            raise OSError("Не удалось открыть окно выбора папки. Запустите FlowCI.cmd заново.")
+            raise OSError("Не удалось открыть окно выбора папки. Запустите FlowCI.exe заново.")
         try:
             item = shell.SHBrowseForFolderW(ctypes.byref(info))
             if not item:
@@ -69,13 +69,13 @@ def dialog(text, confirm=False):
     return (messagebox.askyesno if confirm else messagebox.showinfo)("FlowCI", text)
 
 
-def plan(root, profile):
+def plan(root, profile, python=None):
     """Check all conflicts before modifying the first file."""
     machine = profile.get("scope") == "global"
     local = root / (".flowci/agent" if machine else ".flowci/local")
     changes = {}
     runtime = HERE / "runtime"
-    interpreter = local / "runtime/python.exe" if runtime.is_dir() else Path(sys.executable)
+    interpreter = local / "runtime/python.exe" if runtime.is_dir() else (python or Path(sys.executable))
     client = local / "worklog.py"
     args = [str(interpreter), str(client)]
     if os.name == "nt":
@@ -98,9 +98,21 @@ def plan(root, profile):
         changes[path] = original, content.encode("utf-8")
 
     def rules(text):
-        for known in (worklog.PREVIOUS_RULES, worklog.PROJECT_RULES, worklog.OLD_RULES, worklog.RULES, worklog.INSTRUCTIONS):
-            if known.strip() in text:
-                return text.replace(known.strip(), instructions)
+        for known in (worklog.RULES_050, worklog.PREVIOUS_RULES, worklog.PROJECT_RULES, worklog.OLD_RULES, worklog.RULES, worklog.INSTRUCTIONS):
+            for variant in (portable(known), known):
+                if variant.strip() in text:
+                    return text.replace(variant.strip(), instructions)
+        # Old installers embedded the absolute Python path. Only replace an
+        # exact generated block, allowing that single command to have changed.
+        block = re.search(r"<!-- flowci-worklog:start -->.*?<!-- flowci-worklog:end -->", text, re.S)
+        if block:
+            previous = block.group()
+            cmd = re.search(r"`([^`\n]*?worklog[.]py) --json", previous)
+            if cmd:
+                template = previous.replace(cmd[1], "python3 .flowci/local/worklog.py")
+                for known in (worklog.RULES_050, worklog.PROJECT_RULES):
+                    if template == known.strip().replace("Для Windows используй py -3. ", ""):
+                        return text.replace(previous, instructions, 1)
         if "## Результаты работы FlowCI" in text:
             if instructions in text:
                 return text
@@ -110,7 +122,7 @@ def plan(root, profile):
     def profile_text(old):
         if old and json.loads(old).get("format") != "flowci.local/1":
             raise ValueError("В .flowci/local уже есть другой профиль.")
-        return worklog.pretty(dict({key: profile[key] for key in ("format", "login", "project", "style")}, mode=profile.get("mode", "offline")))
+        return worklog.pretty(dict({key: profile[key] for key in ("format", "login", "project", "style")}, mode=profile.get("mode", "offline"), catalog=profile.get("catalog", [])))
 
     def hooks(text, source):
         data = json.loads(text or "{}")
